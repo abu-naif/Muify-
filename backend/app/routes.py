@@ -445,7 +445,7 @@ def search(q: str = '', scope: str = '', user: User = Depends(require_user), db:
     if not query:
         return {'query': '', 'local': [], 'songs': [], 'artists': [], 'albums': [], 'error': None}
     context = user_context(db, user.id)
-    local_rows = search_local(db, query)
+    local_rows = search_local(db, query) if scope not in ('songs', 'details') else []
     local = dump_tracks(db, user.id, local_rows, context)
     if scope == 'local':
         return {'query': query, 'local': local, 'songs': [], 'artists': [], 'albums': [], 'error': None}
@@ -456,17 +456,22 @@ def search(q: str = '', scope: str = '', user: User = Depends(require_user), db:
     albums: list[dict] = []
     if video_id:
         known = {row.video_id for row in local_rows}
-        if video_id not in known:
+        if scope != 'details' and video_id not in known:
             songs = _present_hits(db, user.id, [song_from_link(video_id)], context)
     else:
         try:
-            external = cached_external(db, query)
-            songs = _present_hits(db, user.id, list(external.get('songs') or []), context)
-            artists = list(external.get('artists') or [])
-            albums = list(external.get('albums') or [])
+            external = cached_external(db, query, scope if scope in ('songs', 'details') else '')
+            if scope != 'details':
+                songs = _present_hits(db, user.id, list(external.get('songs') or []), context)
+            if scope != 'songs':
+                artists = list(external.get('artists') or [])
+                albums = list(external.get('albums') or [])
         except Exception as exc:
             log.warning('external search failed: %s', exc)
-            error = 'Music search is unavailable right now. Songs already stored are still listed.'
+            error = (
+                'Could not load artists and albums.' if scope == 'details'
+                else 'Music search is unavailable right now. Songs already stored are still listed.'
+            )
     return {'query': query, 'local': local, 'songs': songs, 'artists': artists, 'albums': albums, 'error': error}
 
 
@@ -886,7 +891,7 @@ def artist(name: str, user: User = Depends(require_user), db: Session = Depends(
     songs: list[dict] = []
     error = None
     try:
-        external = cached_external(db, decoded)
+        external = cached_external(db, decoded, 'songs')
         songs = _present_hits(db, user.id, list(external.get('songs') or []))
     except Exception as exc:
         log.warning('artist search failed: %s', exc)

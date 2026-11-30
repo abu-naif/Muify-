@@ -31,11 +31,25 @@ export function SearchPage({ onClose, active = true }: { onClose?: () => void; a
   const [text, setText] = useState(initial)
   const field = useRef<HTMLInputElement>(null)
   const [addingLink, setAddingLink] = useState(false)
-  const [data, setData] = useState<Payload | null>(null)
+  const [results, setResults] = useState<{
+    key: string
+    local: Payload['local']
+    catalogue?: Payload
+  } | null>(null)
+  const [details, setDetails] = useState<{ key: string; payload: Payload } | null>(null)
   const [error, setError] = useState('')
   const [tab, setTab] = useState('All')
-  const [pending, setPending] = useState(false)
   const userId = useSession((state) => state.user?.id || '')
+
+  const queryText = text.trim().replace(/\s+/g, ' ')
+  const searchKey = JSON.stringify([userId, queryText])
+  const searchPath = `/api/search?q=${encodeURIComponent(queryText)}`
+  const searchable = Boolean(userId && queryText && !looksLikeVideoLink(queryText))
+  const updateParams = useRef(setParams)
+
+  useEffect(() => {
+    updateParams.current = setParams
+  }, [setParams])
 
 
   useEffect(() => {
@@ -48,55 +62,60 @@ export function SearchPage({ onClose, active = true }: { onClose?: () => void; a
   }, [active])
 
   useEffect(() => {
-    if (!active || !onSearch) return
-    const queryText = text.trim()
-    if (!queryText || looksLikeVideoLink(queryText)) {
-      setData(null)
-      setPending(false)
+    setError('')
+    setDetails(null)
+    if (!active || !onSearch || !searchable) {
+      setResults(null)
       return
     }
-    const localPath = `/api/search?q=${encodeURIComponent(queryText)}&scope=local`
-    const fullPath = `/api/search?q=${encodeURIComponent(queryText)}`
-    const localCached = userId ? peek<Payload>(userId, localPath) : undefined
-    const fullCached = userId ? peek<Payload>(userId, fullPath) : undefined
-    if (fullCached) setData(fullCached)
-    else if (localCached) setData(localCached)
-    setPending(!fullCached)
-    setError('')
-    if (!userId) return
+
     const controller = new AbortController()
-    let stage = fullCached ? 2 : 0
-    const apply = (payload: Payload, rank: number) => {
-      if (controller.signal.aborted || rank < stage) return
-      stage = rank
-      setData(payload)
-      setError('')
-    }
-    const run = (path: string, rank: number) => {
-      void fetchQuery<Payload>(userId, path, controller.signal)
-        .then((payload) => {
-          apply(payload, rank)
-          if (rank === 2 && !controller.signal.aborted) setPending(false)
-        })
-        .catch((reason: unknown) => {
-          if (controller.signal.aborted || (reason instanceof Error && reason.name === 'AbortError')) return
-          if (rank !== 2) return
-          setError(reason instanceof Error ? reason.message : 'Search failed.')
-          setPending(false)
-        })
-    }
-    const localTimer = window.setTimeout(() => run(localPath, 1), fullCached ? 0 : 80)
-    const fullTimer = window.setTimeout(() => {
+    const { signal } = controller
+    const localPath = `${searchPath}&scope=local`
+    const cachedLocal = peek<Payload>(userId, localPath)
+    setResults({ key: searchKey, local: cachedLocal?.local || [] })
+
+    const localRequest = fetchQuery<Payload>(userId, localPath, signal, 0)
+      .then((payload) => {
+        if (!signal.aborted) setResults({ key: searchKey, local: payload.local })
+        return payload.local
+      })
+      .catch(() => cachedLocal?.local || [])
+
+    const timer = window.setTimeout(async () => {
       const current = new URLSearchParams(window.location.search).get('q') || ''
-      if (current !== queryText) setParams({ q: queryText }, { replace: true })
-      run(fullPath, 2)
-    }, fullCached ? 0 : 320)
+      if (current !== queryText) updateParams.current({ q: queryText }, { replace: true })
+
+      const catalogueRequest = fetchQuery<Payload>(userId, `${searchPath}&scope=songs`, signal)
+        .catch((): Payload => ({
+          query: queryText, local: [], songs: [], artists: [], albums: [],
+          error: 'Music search is unavailable right now. Songs already stored are still listed.',
+        }))
+      const [local, catalogue] = await Promise.all([localRequest, catalogueRequest])
+      if (!signal.aborted) setResults({ key: searchKey, local, catalogue })
+    }, 350)
     return () => {
       controller.abort()
-      window.clearTimeout(localTimer)
-      window.clearTimeout(fullTimer)
+      window.clearTimeout(timer)
     }
-  }, [text, userId, setParams, active, onSearch])
+  }, [active, onSearch, queryText, searchable, searchKey, searchPath, userId])
+
+  const current = results?.key === searchKey ? results : null
+  const songsReady = Boolean(current?.catalogue)
+
+  useEffect(() => {
+    if (!active || !onSearch || !songsReady) return
+    const controller = new AbortController()
+    const { signal } = controller
+    void fetchQuery<Payload>(userId, `${searchPath}&scope=details`, signal)
+      .then((payload) => {
+        if (!signal.aborted) setDetails({ key: searchKey, payload })
+      })
+      .catch(() => {
+        if (!signal.aborted) setError('Could not load artists and albums.')
+      })
+    return () => controller.abort()
+  }, [active, onSearch, songsReady, searchKey, searchPath, userId])
 
   async function playLink(event: FormEvent) {
     event.preventDefault()
@@ -117,9 +136,9 @@ export function SearchPage({ onClose, active = true }: { onClose?: () => void; a
     }
   }
 
-  const songs = data?.songs || []
-  const local = (data?.local || []).filter((track): track is NonNullable<typeof track> => Boolean(track))
-  const resultCount = local.length + songs.length + (data?.artists.length || 0) + (data?.albums.length || 0)
+  const songs = current?.catalogue?.songs || []
+  const local = (current?.local || []).filter((track): track is NonNullable<typeof track> => Boolean(track))
+  const data = details?.key === searchKey ? details.payload : null
 
   const close = () => {
     if (onClose) onClose()
@@ -154,10 +173,10 @@ export function SearchPage({ onClose, active = true }: { onClose?: () => void; a
         ))}
       </div>
       {error && <p className="text-sm text-gold">{error}</p>}
+      {current?.catalogue?.error && <p className="text-sm text-gold">{current.catalogue.error}</p>}
       {data?.error && <p className="text-sm text-gold">{data.error}</p>}
       {!text.trim() && <p className="text-mist">Saved songs are listed first, then results from YouTube Music.</p>}
-      {text.trim() && pending && resultCount === 0 && <p className="text-sm text-mist">Looking through songs already on the server…</p>}
-      {text.trim() && pending && resultCount > 0 && <p className="text-sm text-mist">Finding more songs…</p>}
+      {searchable && !songsReady && <p className="text-sm text-mist">Looking for songs…</p>}
       {(tab === 'All' || tab === 'Songs') && local.length > 0 && (
         <section>
           <h2 className="mb-2 text-lg font-semibold">In your library</h2>

@@ -12,7 +12,6 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from .config import get_settings
-from .admin_settings import value as runtime_value
 from .models import SearchCache, Track
 from .security import allowed_image_url, parse_youtube_id
 
@@ -153,52 +152,59 @@ def _norm_album(item: dict) -> dict | None:
     }
 
 
-def external_search(query: str) -> dict:
-    """Query YouTube Music. Tests replace this function.
+_catalogue_worker = threading.local()
+_catalogue_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix='muify-yt')
+_catalogue_filters = {
+    'songs': (12, _norm_song),
+    'artists': (6, _norm_artist),
+    'albums': (6, _norm_album),
+}
 
-    Songs, artists, and albums are separate catalogue calls. Running them one
-    after another is the slow part of search, so they run together. A partial
-    failure still returns the calls that succeeded.
-    """
+
+def _search_catalogue(query: str, kind: str) -> list[dict]:
+    from functools import partial
+
+    from requests import Session
     from ytmusicapi import YTMusic
 
-    def one(kind: str, limit: int):
-        # A client per call: YTMusic's session is not safe to share across threads.
-        """Implement `one` for local and external catalogue search. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
-        return YTMusic().search(query, filter=kind, limit=limit)
+    # Each worker keeps its own client and HTTP connections across queries.
+    if not hasattr(_catalogue_worker, 'client'):
+        session = Session()
+        session.request = partial(session.request, timeout=8)
+        _catalogue_worker.client = YTMusic(requests_session=session)
 
-    with ThreadPoolExecutor(max_workers=3, thread_name_prefix='muify-yt') as pool:
-        songs_f = pool.submit(one, 'songs', 12)
-        artists_f = pool.submit(one, 'artists', 6)
-        albums_f = pool.submit(one, 'albums', 6)
-        errors: list[BaseException] = []
+    limit, normalize = _catalogue_filters[kind]
+    results = _catalogue_worker.client.search(query, filter=kind, limit=limit)
+    return [hit for hit in map(normalize, results) if hit]
 
-        def take(future: Future):
-            """Implement `take` for local and external catalogue search. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
-            try:
-                return future.result()
-            except Exception as exc:
-                errors.append(exc)
-                log.warning('catalogue search failed: %s', exc)
-                return []
 
-        songs = take(songs_f)
-        artists = take(artists_f)
-        albums = take(albums_f)
-    if errors and not songs and not artists and not albums:
+def external_search(query: str, scope: str = '') -> dict:
+    """Fetch the requested part of the catalogue on reusable workers."""
+    kinds = {
+        'songs': ('songs',),
+        'details': ('artists', 'albums'),
+    }.get(scope, tuple(_catalogue_filters))
+    futures = {kind: _catalogue_pool.submit(_search_catalogue, query, kind) for kind in kinds}
+    deadline = time.monotonic() + 12
+    results = {}
+    errors = []
+    for kind, future in futures.items():
+        try:
+            results[kind] = future.result(timeout=max(0, deadline - time.monotonic()))
+        except Exception as exc:
+            future.cancel()
+            errors.append(exc)
+            log.warning('catalogue %s search failed: %s', kind, exc)
+    if errors and not any(results.values()):
         raise errors[0]
-    return {
-        'songs': [hit for hit in (_norm_song(item) for item in songs) if hit],
-        'artists': [hit for hit in (_norm_artist(item) for item in artists) if hit],
-        'albums': [hit for hit in (_norm_album(item) for item in albums) if hit],
-    }
+    return results
 
 
 _flights: dict[str, Future] = {}
 _flight_lock = threading.Lock()
 
 
-def _shared_external(key: str) -> dict:
+def _shared_external(key: str, query: str, scope: str) -> dict:
     """One catalogue fetch per query while several keystrokes are in flight."""
     with _flight_lock:
         flight = _flights.get(key)
@@ -211,7 +217,7 @@ def _shared_external(key: str) -> dict:
     if not owner:
         return flight.result(timeout=15)
     try:
-        payload = _call_with_timeout(key)
+        payload = external_search(query, scope) if scope else external_search(query)
         flight.set_result(payload)
         return payload
     except BaseException as exc:
@@ -223,33 +229,25 @@ def _shared_external(key: str) -> dict:
                 del _flights[key]
 
 
-def _call_with_timeout(query: str, timeout: float = 12) -> dict:
-    """Provide the internal `call with timeout` helper. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
-    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='muify-search')
-    future = pool.submit(external_search, query)
-    try:
-        return future.result(timeout=timeout)
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
-
-
-def cached_external(db: Session, query: str) -> dict:
-    """Implement `cached external` for local and external catalogue search. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
-    key = ' '.join(query.casefold().split())
+def cached_external(db: Session, query: str, scope: str = '') -> dict:
+    query_key = ' '.join(query.casefold().split())
+    key = f'{scope}\n{query_key}' if scope else query_key
     now = time.time()
     settings = get_settings()
-    row = db.get(SearchCache, key)
-    if row and now - row.fetched_at < settings.search_cache_seconds:
-        try:
-            payload = json.loads(row.payload)
-            if isinstance(payload, dict):
-                return payload
-        except json.JSONDecodeError:
-            pass
+    cache_keys = (key, query_key) if scope else (key,)
+    for cache_key in cache_keys:
+        row = db.get(SearchCache, cache_key)
+        if row and now - row.fetched_at < settings.search_cache_seconds:
+            try:
+                payload = json.loads(row.payload)
+                if isinstance(payload, dict):
+                    return payload
+            except json.JSONDecodeError:
+                pass
     # End the read transaction before the catalogue call so this request does
     # not hold a SQLite snapshot for the whole network wait.
     db.rollback()
-    payload = _shared_external(key)
+    payload = _shared_external(key, query_key, scope)
     blob = json.dumps(payload)
     # Cache contention must never invalidate the request's session. Use a
     # separate, non-waiting connection: cached results are optional, audio is not.
@@ -264,8 +262,6 @@ def cached_external(db: Session, query: str) -> dict:
                     set_={'payload':blob,'fetched_at':now}))
             finally:
                 connection.exec_driver_sql('PRAGMA busy_timeout=5000')
-        if row:
-            db.expire(row)
     except (IntegrityError, OperationalError):
         log.warning('search results returned without updating the cache')
     return payload

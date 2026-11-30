@@ -44,7 +44,7 @@ def client(make_client):
 
 @pytest.fixture(autouse=True)
 def disable_external_search(monkeypatch):
-    def offline(_query: str):
+    def offline(_query: str, _scope: str = ''):
         raise RuntimeError('external search is disabled in tests')
 
     monkeypatch.setattr('backend.app.search.external_search', offline)

@@ -49,7 +49,7 @@ def test_busy_search_cache_does_not_wait_or_poison_request(make_client,monkeypat
     make_client()
     from backend.app import search
     payload={'songs':[],'artists':[],'albums':[]}
-    monkeypatch.setattr(search,'_call_with_timeout',lambda query:payload)
+    monkeypatch.setattr(search,'external_search',lambda query:payload)
     with get_engine().connect() as holder:
         holder.exec_driver_sql('BEGIN IMMEDIATE')
         try:

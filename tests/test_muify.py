@@ -237,6 +237,33 @@ def test_local_search_does_not_wait_for_the_catalogue(client):
     assert body['error'] is None
 
 
+def test_progressive_search_fetches_and_caches_each_catalogue_stage(client, monkeypatch):
+    from backend.app import search
+
+    signup(client)
+    calls = []
+
+    def catalogue(query, scope):
+        calls.append((query, scope))
+        return {}
+
+    monkeypatch.setattr(search, 'external_search', catalogue)
+
+    def request(scope):
+        response = client.get('/api/search', params={'q': 'Hotel', 'scope': scope})
+        assert response.status_code == 200
+        assert response.json()['error'] is None
+
+    request('local')
+    assert calls == []
+    request('songs')
+    request('songs')
+    assert calls == [('hotel', 'songs')]
+    request('details')
+    request('details')
+    assert calls == [('hotel', 'songs'), ('hotel', 'details')]
+
+
 def test_overlapping_catalogue_searches_share_one_fetch(client, monkeypatch):
     import threading
     import time
