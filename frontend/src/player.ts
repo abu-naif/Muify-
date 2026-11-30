@@ -246,11 +246,11 @@ function releaseSource(element: HTMLAudioElement) {
 // commitSource: frontend state, API, or UI behavior for this part of Muify.
 function commitSource(element: HTMLAudioElement, url: string) {
   const next = absoluteUrl(url)
+  clearSeek()
   if (element.src === next) {
     try { element.currentTime = 0 } catch { /* Metadata may still be loading. */ }
     return
   }
-  clearSeek()
   element.pause()
   if (element.src.startsWith('blob:')) URL.revokeObjectURL(element.src)
   element.src = url
@@ -328,7 +328,11 @@ function bindMediaActions() {
     const element = audio
     const state = usePlayer.getState()
     if (!element?.src || element.error) {
-      if (state.queue[state.index]) void load(state.index)
+      if (state.queue[state.index]) {
+        recoveryPosition = state.currentTime
+        void load(state.index)
+      }
+
       return
     }
     void element.play().catch((error: unknown) => {
@@ -358,10 +362,8 @@ function retryPlayback() {
   // A download is still resolving. Let that attempt call play() when the file exists.
   if (state.waiting && !element.src) return
   if (!element.src || !elementMatchesSelection(element)) {
-    const ready = Boolean(track.streamUrl && (track.status === 'ready' || track.streamUrl.startsWith('blob:')))
-    if (ready) {
-      if (!playNow(state.index)) void load(state.index)
-    } else void load(state.index)
+    recoveryPosition = state.currentTime
+    void load(state.index)
     return
   }
   void element.play().then(() => {
@@ -529,7 +531,7 @@ function onEnded() {
     const track = state.queue[state.index]
     if (track) publishSession(track, false)
     if (element.src) releaseSource(element)
-    usePlayer.setState({ playing: false, waiting: false, bufferedRanges: [] })
+    usePlayer.setState({ playing: false, waiting: false, currentTime: 0, bufferedRanges: [] })
     return
   }
   if (!playNow(nextIndex, true)) void load(nextIndex, true)
@@ -564,15 +566,21 @@ async function load(index: number, auto = false) {
     if (!next) throw new Error('This song has no audio yet.')
     if (audio.error) releaseSource(audio)
     commitSource(audio, next)
-    if (restorePosition > 0) {
-      // restore: frontend state, API, or UI behavior for this part of Muify.
-      const restore = () => {
-        if (token !== generation || !audio) return
-        const end = Number.isFinite(audio.duration) ? Math.max(0, audio.duration - 0.1) : restorePosition
-        audio.currentTime = Math.min(restorePosition, end)
+    if (Number.isFinite(restorePosition) && restorePosition > 0) {
+      if (audio.readyState >= 1) {
+        const target = Number.isFinite(audio.duration) && audio.duration > 0
+          ? clampSeek(restorePosition, audio.duration)
+          : restorePosition
+        seekIntent = target
+        try {
+          audio.currentTime = target
+        } catch {
+          pendingSeek = target
+        }
+      } else {
+        pendingSeek = restorePosition
+        seekIntent = restorePosition
       }
-      if (audio.readyState >= 1) restore()
-      else audio.addEventListener('loadedmetadata', restore, { once: true })
     }
     usePlayer.setState((state) => ({
       queue: state.queue.map((item, itemIndex) => (itemIndex === index ? ready : item)),
@@ -654,9 +662,10 @@ export const usePlayer = create<PlayerState>()(persist((set, get) => ({
     element.dataset.bound = '1'
     // stamp: frontend state, API, or UI behavior for this part of Muify.
     const stamp = () => {
+      if (!element.src || element.readyState === 0) return
       if (!elementMatchesSelection(element)) return
       const live = element.currentTime || 0
-      const hold = seekIntent != null && Math.abs(live - seekIntent) > 0.75
+      const hold = seekIntent != null && (pendingSeek != null || Math.abs(live - seekIntent) > 0.75)
       if (!hold && live > 0.25) stablePosition = live
       set({
         currentTime: hold && seekIntent != null ? seekIntent : live,
@@ -746,8 +755,11 @@ export const usePlayer = create<PlayerState>()(persist((set, get) => ({
   toggle: () => {
     if (!audio) return
     if (!audio.src) {
-      const { queue, index } = get()
-      if (queue[index]) void load(index)
+      const { queue, index, currentTime } = get()
+      if (queue[index]) {
+        recoveryPosition = currentTime
+        void load(index)
+      }
       return
     }
     // recover: frontend state, API, or UI behavior for this part of Muify.
@@ -881,7 +893,10 @@ export const usePlayer = create<PlayerState>()(persist((set, get) => ({
     index: state.index,
     shuffle: state.shuffle,
     repeat: state.repeat,
+    order: state.order,
     volume: state.volume,
+    currentTime: state.currentTime,
+    duration: state.duration,
   }),
 }))
 
