@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import asyncio
 import logging
 import os
 import threading
@@ -79,6 +80,7 @@ def create_app() -> FastAPI:
     async def lifespan(app: FastAPI):
         """Run the `lifespan` lifecycle operation. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
         from .runtime_lock import runtime_lock
+        app.state.shutting_down = asyncio.Event()
         guard = runtime_lock()
         guard.__enter__()
         init_db()

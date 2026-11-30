@@ -14,12 +14,23 @@ def main():
     args = parser.parse_args()
     del args.origin, args.no_browser
     import uvicorn
+    from backend.app.main import app
+
+    class MuifyServer(uvicorn.Server):
+        async def shutdown(self, sockets=None):
+            app.state.shutting_down.set()
+            await super().shutdown(sockets)
+
     print(f'Muify ready at http://{args.host}:{args.port}')
-    # Open update streams and slow audio requests have a bounded shutdown wait.
-    uvicorn.run(
-        'backend.app.main:app', host=args.host, port=args.port, log_level='info',
+    # Slow audio requests get a short grace period after update streams close.
+    config = uvicorn.Config(
+        app, host=args.host, port=args.port, log_level='info',
         timeout_graceful_shutdown=5,
     )
+    server = MuifyServer(config)
+    server.run()
+    if not server.started:
+        raise SystemExit(1)
 
 
 if __name__ == '__main__':

@@ -235,19 +235,23 @@ def version():
 
 
 @router.get('/updates')
-async def updates():
+async def updates(request: Request):
     """Handle the `updates` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
     async def events():
         """Handle the `events` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
         last = None
-        while True:
+        shutdown = request.app.state.shutting_down
+        while not shutdown.is_set():
             current = frontend_revision()
             if current != last:
                 last = current
                 yield f"data: {json.dumps({'revision': current})}\n\n"
             else:
                 yield "event: ping\ndata: {}\n\n"
-            await asyncio.sleep(2)
+            try:
+                await asyncio.wait_for(shutdown.wait(), timeout=2)
+            except TimeoutError:
+                continue
 
     return StreamingResponse(events(), media_type='text/event-stream', headers={
         'Cache-Control': 'no-cache',
