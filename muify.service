@@ -1,0 +1,15 @@
+[Unit]
+Description=Muify private audio library
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/naif_siam/Muify
+ExecStart=/home/naif_siam/Muify/.venv/bin/python -u /home/naif_siam/Muify/start.py --host 127.0.0.1 --port 8200 --origin https://naifsiam-server.tail1a7d63.ts.net:10000 --no-browser
+Restart=on-failure
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target

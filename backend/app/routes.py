@@ -1,0 +1,1016 @@
+"""HTTP API. Same-origin cookies, no mock catalogue."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import time
+import uuid
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from .config import get_settings
+from .db import get_db
+from .library import (
+    ACTIVE,
+    add_listen_time,
+    add_playlist_track,
+    artwork_file,
+    create_playlist,
+    download_counts,
+    dump_tracks,
+    enqueue,
+    ensure_settings,
+    follow_artist,
+    greeting,
+    http_error,
+    is_following,
+    job_dict,
+    library_tracks,
+    mark_play,
+    music_path,
+    playlist_dict,
+    playlist_summaries,
+    remove_from_library,
+    remove_playlist_track,
+    seed_shelf,
+    stats_for,
+    storage_summary,
+    toggle_favourite,
+    track_dict,
+    unfollow_artist,
+    user_context,
+)
+from .models import Favourite, Follow, History, Job, LibraryItem, Playlist, PlaylistTrack, PushSubscription, Track, User
+from .updates import frontend_revision, vapid_public_key
+from .search import cached_external, search_local, song_from_link
+from .security import (
+    SESSION_COOKIE,
+    SESSION_MAX_AGE,
+    hash_password,
+    make_audio_token,
+    new_session_token,
+    normalize_username,
+    parse_youtube_id,
+    verify_audio_token,
+    verify_password,
+)
+
+log = logging.getLogger('muify.api')
+def visible_tracks(request: Request, db: Session = Depends(get_db)):
+    """Handle the `visible tracks` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    from sqlalchemy import event
+    from sqlalchemy.orm import with_loader_criteria
+    def criteria(state):
+        """Handle the `criteria` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+        if state.is_select:
+            state.statement = state.statement.options(with_loader_criteria(Track, Track.hidden == 0))
+    actor = load_user(request, db)
+    if actor and actor.role in ('admin', 'superadmin'):
+        yield
+        return
+    event.listen(db, 'do_orm_execute', criteria)
+    try:
+        yield
+    finally:
+        event.remove(db, 'do_orm_execute', criteria)
+
+def subscription_access(request: Request, db: Session = Depends(get_db)):
+    """Handle the `subscription access` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    public = {'/api/signup','/api/login','/api/logout','/api/me','/api/health','/api/version','/api/updates','/api/push/key','/api/push/subscribe'}
+    if request.url.path in public:
+        return
+    user = load_user(request,db)
+    if user is None and request.url.path.startswith(('/api/stream/','/api/artwork/')):
+        user_id = verify_audio_token(request.url.path.rsplit('/',1)[-1],request.query_params.get('t',''))
+        user = db.get(User,user_id) if user_id else None
+    if user is None: raise http_error(401,'Sign in to use Muify.')
+    from .subscriptions import require_access
+    require_access(db,user)
+
+router = APIRouter(prefix='/api', dependencies=[Depends(subscription_access),Depends(visible_tracks)])
+ID_RE_LENGTH = 32
+
+
+def load_user(request: Request, db: Session) -> User | None:
+    """Handle the `load user` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    from .models import Session as SessionRow
+    token = request.cookies.get(SESSION_COOKIE) or ''
+    if len(token) < 20 or token.startswith('sha256:'):
+        return None
+    digest = 'sha256:' + hashlib.sha256(token.encode()).hexdigest()
+    user = db.execute(
+        select(User)
+        .join(SessionRow, SessionRow.user_id == User.id)
+        .where(SessionRow.token.in_((token, digest)))
+    ).scalar_one_or_none()
+    from .admin_auth import allowed_account
+    if user is None or not allowed_account(user):
+        return None
+    row = db.get(SessionRow, digest) or db.get(SessionRow, token)
+    if row is not None and row.expires_at < time.time() + 365 * 24 * 60 * 60:
+        row.expires_at = time.time() + SESSION_MAX_AGE
+    return user
+
+
+def require_user(request: Request, db: Session = Depends(get_db)) -> User:
+    """Handle the `require user` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    user = load_user(request, db)
+    if user is None:
+        raise http_error(401, 'Sign in to use your library.')
+    return user
+
+
+def _cookie_secure(request: Request) -> bool:
+    """Provide the internal `cookie secure` helper. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    forwarded = (request.headers.get('x-forwarded-proto') or '').split(',')[0].strip().lower()
+    if forwarded == 'https' or request.url.scheme == 'https':
+        return True
+    host = (request.headers.get('host') or '').split(':')[0].lower()
+    return host not in {'', 'localhost', '127.0.0.1', 'testserver'}
+
+
+def _attach_session(response: JSONResponse, request: Request, token: str) -> JSONResponse:
+    """Provide the internal `attach session` helper. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        max_age=SESSION_MAX_AGE,
+        httponly=True,
+        samesite='lax',
+        secure=_cookie_secure(request),
+        path='/',
+    )
+    return response
+
+
+def refresh_session_cookie(request: Request, response) -> None:
+    """Keep the browser cookie alive for as long as the account stays signed in."""
+    token = request.cookies.get(SESSION_COOKIE) or ''
+    if len(token) < 20 or token.startswith('sha256:'):
+        return
+    if any(SESSION_COOKIE in item for item in response.headers.getlist('set-cookie')):
+        return
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        max_age=SESSION_MAX_AGE,
+        httponly=True,
+        samesite='lax',
+        secure=_cookie_secure(request),
+        path='/',
+    )
+
+
+def _user_payload(user: User, db: Session) -> dict:
+    """Provide the internal `user payload` helper. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    from .subscriptions import public_payload
+    return {'id': user.id, 'username': user.username, 'displayName': user.display_name, 'role': user.role, 'email': user.email, 'avatarUrl': user.avatar_url,
+            'subscription': public_payload(db,user)}
+
+
+def _check_id(value: str) -> str:
+    """Provide the internal `check id` helper. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    if len(value) != ID_RE_LENGTH or any(ch not in '0123456789abcdef' for ch in value):
+        raise http_error(404, 'Not found.')
+    return value
+
+
+def _present_hits(db: Session, user_id: str, hits: list[dict], context=None) -> list[dict]:
+    """Provide the internal `present hits` helper. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    video_ids = [hit.get('videoId') for hit in hits if hit.get('videoId')]
+    found: dict[str, Track] = {}
+    if video_ids:
+        rows = db.scalars(select(Track).where(Track.video_id.in_(video_ids))).all()
+        found = {row.video_id: row for row in rows}
+    library_ids, favourite_ids, library = context or user_context(db, user_id)
+    output = []
+    for hit in hits:
+        item = dict(hit)
+        track = found.get(item.get('videoId') or '')
+        if track is not None:
+            item['available'] = track.status == 'ready' and bool(track.file_name)
+            item['trackId'] = track.id
+            item['status'] = track.status
+            item['track'] = track_dict(track, user_id, library_ids, favourite_ids, library)
+        else:
+            item['available'] = False
+            item['trackId'] = None
+            item['status'] = 'missing'
+            item['track'] = None
+        output.append(item)
+    return output
+
+
+def _can_hear(db: Session, user_id: str, track_id: str) -> bool:
+    """Provide the internal `can hear` helper. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    if db.scalar(select(LibraryItem.id).where(LibraryItem.user_id == user_id, LibraryItem.track_id == track_id)):
+        return True
+    if db.scalar(select(Favourite.id).where(Favourite.user_id == user_id, Favourite.track_id == track_id)):
+        return True
+    playlist_ids = select(Playlist.id).where(Playlist.user_id == user_id)
+    return db.scalar(
+        select(PlaylistTrack.id).where(PlaylistTrack.track_id == track_id, PlaylistTrack.playlist_id.in_(playlist_ids))
+    ) is not None
+
+
+@router.get('/health')
+def health(db: Session = Depends(get_db)):
+    """Handle the `health` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    settings = get_settings()
+    from .worker_health import status as worker_status
+    return {'ok': True, 'build': settings.build, 'subscriptionApiVersion': 1, 'embeddedWorker': settings.embed_worker, 'downloadWorker': worker_status(db), 'maxTracks': settings.max_tracks, 'maxBytes': settings.max_bytes}
+
+
+@router.get('/version')
+def version():
+    """Handle the `version` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    return {'build': get_settings().build, 'revision': frontend_revision()}
+
+
+@router.get('/updates')
+async def updates():
+    """Handle the `updates` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    async def events():
+        """Handle the `events` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+        last = None
+        while True:
+            current = frontend_revision()
+            if current != last:
+                last = current
+                yield f"data: {json.dumps({'revision': current})}\n\n"
+            else:
+                yield "event: ping\ndata: {}\n\n"
+            await asyncio.sleep(2)
+
+    return StreamingResponse(events(), media_type='text/event-stream', headers={
+        'Cache-Control': 'no-cache',
+        'X-Accel-Buffering': 'no',
+    })
+
+
+@router.get('/push/key')
+def push_key():
+    """Handle the `push key` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    return {'publicKey': vapid_public_key()}
+
+
+@router.post('/push/subscribe')
+def push_subscribe(payload: dict, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `push subscribe` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    endpoint = str(payload.get('endpoint') or '')
+    keys = payload.get('keys') if isinstance(payload.get('keys'), dict) else {}
+    p256dh = str(keys.get('p256dh') or '')
+    auth = str(keys.get('auth') or '')
+    if not endpoint.startswith('https://') or len(endpoint) > 2000 or not p256dh or not auth:
+        raise http_error(400, 'That push subscription is not valid.')
+    row = db.scalar(select(PushSubscription).where(PushSubscription.endpoint == endpoint))
+    if row is None:
+        db.add(PushSubscription(
+            id=uuid.uuid4().hex,
+            user_id=user.id,
+            endpoint=endpoint,
+            p256dh=p256dh[:200],
+            auth=auth[:200],
+            created_at=time.time(),
+        ))
+    else:
+        row.user_id = user.id
+        row.p256dh = p256dh[:200]
+        row.auth = auth[:200]
+    return {'ok': True}
+
+
+@router.post('/signup')
+def signup(payload: dict, request: Request, db: Session = Depends(get_db)):
+    """Handle the `signup` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    from .admin_limits import registration
+    registration(db, str(payload.get('invitation') or ''))
+    username = normalize_username(str(payload.get('username') or ''))
+    password = str(payload.get('password') or '')
+    display = str(payload.get('displayName') or '').strip()
+    if not username:
+        raise http_error(400, 'Use 3–24 letters, numbers, or underscores for the username.')
+    if len(password) < 8 or len(password) > 200:
+        raise http_error(400, 'Use a password of at least 8 characters.')
+    if len(display) > 40:
+        raise http_error(400, 'Name is too long.')
+    from .subscription_api import account_fields
+    extra = account_fields({k:payload[k] for k in ('email','avatarUrl') if k in payload})
+    user = User(
+        **extra,
+        id=uuid.uuid4().hex,
+        username=username,
+        display_name=display or username,
+        password_hash=hash_password(password),
+        created_at=time.time(),
+    )
+    db.add(user)
+    try:
+        db.flush()
+    except IntegrityError as error:
+        raise http_error(409, 'That username is already taken.') from error
+    ensure_settings(db, user.id)
+    from .subscriptions import ensure
+    ensure(db,user.id)
+    token = _issue(db, user.id)
+    response = JSONResponse({'user': _user_payload(user, db)}, status_code=201)
+    return _attach_session(response, request, token)
+
+
+@router.post('/login')
+def login(payload: dict, request: Request, db: Session = Depends(get_db)):
+    """Handle the `login` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    from .admin_auth import take_rate, client_key, login_event, allowed_account
+    from .admin_settings import value
+    if not take_rate('login:'+client_key(request), value(db, 'login_attempts'), 900):
+        raise http_error(429, 'Too many login attempts. Try again in 15 minutes.')
+    username = normalize_username(str(payload.get('username') or ''))
+    password = str(payload.get('password') or '')
+    if not username or not password:
+        raise http_error(400, 'Enter your username and password.')
+    user = db.scalar(select(User).where(User.username == username))
+    stored = user.password_hash if user else hash_password('placeholder-pass')
+    if user is None or not verify_password(password, stored) or not allowed_account(user):
+        login_event(username, False)
+        raise http_error(401, 'Username or password is incorrect.')
+    if user.totp_secret:
+        from .totp import verify
+        from .admin_limits import lock
+        lock(db)
+        db.refresh(user)
+        step = verify(user.totp_secret, payload.get('otp'), user.totp_last_step)
+        if step is None:
+            db.rollback()
+            login_event(username, False)
+            raise http_error(401, 'Enter a valid authenticator code.')
+        user.totp_last_step = step
+    from .admin_settings import audit
+    audit(db, username, 'auth.login')
+    user.last_activity = time.time()
+    from .subscriptions import has_access
+    if has_access(db,user): seed_shelf(db, user.id)
+    token = _issue(db, user.id)
+    response = JSONResponse({'user': _user_payload(user, db)})
+    return _attach_session(response, request, token)
+
+
+def _issue(db: Session, user_id: str) -> str:
+    """Provide the internal `issue` helper. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    from .models import Session as SessionRow
+    token = new_session_token()
+    now = time.time()
+    db.add(SessionRow(token='sha256:'+hashlib.sha256(token.encode()).hexdigest(), user_id=user_id, expires_at=now + SESSION_MAX_AGE, created_at=now))
+    db.flush()
+    return token
+
+
+@router.post('/logout')
+def logout(request: Request, db: Session = Depends(get_db)):
+    """Handle the `logout` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    from .models import Session as SessionRow
+    token = request.cookies.get(SESSION_COOKIE) or ''
+    if token:
+        row = db.get(SessionRow, 'sha256:'+hashlib.sha256(token.encode()).hexdigest()) or (db.get(SessionRow, token) if not token.startswith('sha256:') else None)
+        if row is not None:
+            db.delete(row)
+    response = JSONResponse({'ok': True})
+    response.delete_cookie(SESSION_COOKIE, path='/')
+    return response
+
+
+@router.get('/me')
+def me(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `me` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    from .subscriptions import has_access
+    if has_access(db,user): seed_shelf(db, user.id)
+    settings_row = ensure_settings(db, user.id)
+    return {
+        'user': _user_payload(user, db),
+        'settings': _settings_payload(settings_row),
+        'stats': stats_for(db, user.id) if has_access(db,user) else None,
+    }
+
+
+def _settings_payload(row) -> dict:
+    """Provide the internal `settings payload` helper. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    return {'autoDownload': bool(row.auto_download), 'volume': row.volume}
+
+
+@router.get('/settings')
+def get_settings_route(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `get settings route` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    row = ensure_settings(db, user.id)
+    stored = int(db.scalar(select(func.count()).select_from(Track).where(Track.status == 'ready')) or 0)
+    return {
+        'user': _user_payload(user, db),
+        'settings': _settings_payload(row),
+        'stats': stats_for(db, user.id),
+        'storage': storage_summary(),
+        'storedTracks': stored,
+        'build': get_settings().build,
+    }
+
+
+@router.patch('/settings')
+def patch_settings(payload: dict, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `patch settings` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    row = ensure_settings(db, user.id)
+    if 'autoDownload' in payload:
+        row.auto_download = 1 if payload.get('autoDownload') else 0
+    if 'volume' in payload:
+        try:
+            row.volume = min(1.0, max(0.0, float(payload.get('volume'))))
+        except (TypeError, ValueError):
+            raise http_error(400, 'Volume must be a number.')
+    if 'displayName' in payload:
+        display = str(payload.get('displayName') or '').strip()
+        if not display or len(display) > 40:
+            raise http_error(400, 'Use a name up to 40 characters.')
+        user.display_name = display
+    db.flush()
+    return {'user': _user_payload(user, db), 'settings': _settings_payload(row)}
+
+
+@router.get('/search')
+def search(q: str = '', scope: str = '', user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `search` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    query = ' '.join((q or '').split())
+    if len(query) > 200:
+        raise http_error(400, 'Search is too long.')
+    if not query:
+        return {'query': '', 'local': [], 'songs': [], 'artists': [], 'albums': [], 'error': None}
+    context = user_context(db, user.id)
+    local_rows = search_local(db, query)
+    local = dump_tracks(db, user.id, local_rows, context)
+    if scope == 'local':
+        return {'query': query, 'local': local, 'songs': [], 'artists': [], 'albums': [], 'error': None}
+    video_id = parse_youtube_id(query)
+    error = None
+    songs: list[dict] = []
+    artists: list[dict] = []
+    albums: list[dict] = []
+    if video_id:
+        known = {row.video_id for row in local_rows}
+        if video_id not in known:
+            songs = _present_hits(db, user.id, [song_from_link(video_id)], context)
+    else:
+        try:
+            external = cached_external(db, query)
+            songs = _present_hits(db, user.id, list(external.get('songs') or []), context)
+            artists = list(external.get('artists') or [])
+            albums = list(external.get('albums') or [])
+        except Exception as exc:
+            log.warning('external search failed: %s', exc)
+            error = 'Music search is unavailable right now. Songs already stored are still listed.'
+    return {'query': query, 'local': local, 'songs': songs, 'artists': artists, 'albums': albums, 'error': error}
+
+
+@router.get('/home')
+def home(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `home` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    seed_shelf(db, user.id)
+    tracks = library_tracks(db, user.id)
+    context = user_context(db, user.id)
+    dumped = dump_tracks(db, user.id, tracks, context)
+    recent_rows = db.execute(
+        select(Track)
+        .join(LibraryItem, LibraryItem.track_id == Track.id)
+        .where(LibraryItem.user_id == user.id, LibraryItem.last_played.is_not(None))
+        .order_by(LibraryItem.last_played.desc())
+        .limit(8)
+    ).scalars().all()
+    hero_tracks = dumped[:8]
+    hero = None
+    if hero_tracks:
+        top = hero_tracks[0]
+        hero = {
+            'title': top['album'] or top['title'],
+            'subtitle': top['artist'],
+            'kicker': 'Album of the day' if top['album'] else 'On your shelf',
+            'artworkUrl': top['artworkUrl'],
+            'tracks': hero_tracks,
+        }
+    return {
+        'greeting': greeting(),
+        'name': user.display_name,
+        'hero': hero,
+        'weekly': _weekly(tracks),
+        'dailyMix': dumped[:10],
+        'recent': dump_tracks(db, user.id, list(recent_rows), context),
+        'playlists': playlist_summaries(db, user.id),
+        'stats': stats_for(db, user.id),
+        'downloads': download_counts(db, user.id),
+        'storage': storage_summary() | {'storedTracks': int(db.scalar(select(func.count()).select_from(Track).where(Track.status == 'ready')) or 0)},
+    }
+
+
+def _weekly(tracks: list[Track]) -> list[dict]:
+    """Provide the internal `weekly` helper. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    from urllib.parse import quote
+    groups: dict[tuple[str, str], dict] = {}
+    for track in tracks:
+        if track.album.strip():
+            key = ('album', track.album.casefold())
+            title = track.album.strip()
+            kind = 'album'
+        else:
+            key = ('artist', (track.artist or 'Unknown artist').casefold())
+            title = track.artist.strip() or 'Unknown artist'
+            kind = 'artist'
+        bucket = groups.setdefault(key, {'title': title, 'kind': kind, 'tracks': []})
+        bucket['tracks'].append(track)
+    cards = []
+    for bucket in groups.values():
+        arts = bucket['tracks']
+        cards.append({
+            'title': bucket['title'],
+            'kind': bucket['kind'],
+            'artist': arts[0].artist if bucket['kind'] == 'album' else f'{len(arts)} songs',
+            'count': len(arts),
+            'artworkUrl': _first_art(arts),
+            'href': f"/{bucket['kind']}/{quote(bucket['title'])}",
+        })
+    cards.sort(key=lambda card: (-card['count'], card['title']))
+    return cards[:8]
+
+
+def _first_art(tracks: list[Track]) -> str | None:
+    """Provide the internal `first art` helper. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    from .library import artwork_url
+    for track in tracks:
+        url = artwork_url(track)
+        if url:
+            return url
+    return None
+
+
+@router.get('/tracks')
+def tracks(
+    scope: str = 'library',
+    limit: int = 1000,
+    offset: int = 0,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    """Handle the `tracks` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    seed_shelf(db, user.id)
+    from .admin_settings import value
+    page_size = min(value(db, 'api_page_size'), max(1, limit))
+    page_offset = max(0, offset)
+    if scope == 'all':
+        total = int(db.scalar(select(func.count()).select_from(Track).where(Track.status == 'ready')) or 0)
+        rows = list(db.scalars(
+            select(Track).where(Track.status == 'ready').order_by(Track.title.asc()).offset(page_offset).limit(page_size)
+        ).all())
+    else:
+        total = int(db.scalar(select(func.count()).select_from(LibraryItem).where(LibraryItem.user_id == user.id)) or 0)
+        rows = library_tracks(db, user.id, limit=page_size, offset=page_offset)
+    stored = int(db.scalar(select(func.count()).select_from(Track).where(Track.status == 'ready')) or 0)
+    return {
+        'tracks': dump_tracks(db, user.id, rows),
+        'limit': get_settings().max_tracks,
+        'stored': stored,
+        'offset': page_offset,
+        'total': total,
+    }
+
+
+@router.get('/tracks/{track_id}')
+def track_detail(track_id: str, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `track detail` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    track = db.get(Track, _check_id(track_id))
+    if track is None:
+        raise http_error(404, 'Song not found.')
+    return {'track': dump_tracks(db, user.id, [track])[0]}
+
+
+@router.delete('/tracks/{track_id}')
+def delete_track(track_id: str, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `delete track` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    remove_from_library(db, user.id, _check_id(track_id))
+    return {'ok': True}
+
+
+@router.post('/tracks/{track_id}/play')
+def play(track_id: str, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `play` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    row = mark_play(db, user.id, _check_id(track_id))
+    track = db.get(Track, track_id)
+    return {'historyId': row.id, 'track': dump_tracks(db, user.id, [track])[0] if track else None}
+
+
+@router.post('/history/{history_id}')
+def history_progress(history_id: str, payload: dict, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `history progress` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    try:
+        seconds = float(payload.get('seconds') or 0)
+    except (TypeError, ValueError):
+        raise http_error(400, 'Seconds must be a number.')
+    add_listen_time(db, user.id, _check_id(history_id), seconds)
+    return {'ok': True}
+
+
+@router.get('/history')
+def history(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `history` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    rows = db.execute(
+        select(History, Track)
+        .join(Track, Track.id == History.track_id)
+        .where(History.user_id == user.id)
+        .order_by(History.played_at.desc())
+        .limit(60)
+    ).all()
+    dumped = dump_tracks(db, user.id, [track for _row, track in rows])
+    events = []
+    for (row, _track), payload in zip(rows, dumped):
+        events.append({
+            'id': row.id,
+            'playedAt': row.played_at,
+            'listenedSeconds': row.listened_seconds,
+            'track': payload,
+        })
+    return {'history': events, 'stats': stats_for(db, user.id)}
+
+
+@router.get('/favourites')
+def favourites(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `favourites` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    rows = db.execute(
+        select(Track)
+        .join(Favourite, Favourite.track_id == Track.id)
+        .where(Favourite.user_id == user.id)
+        .order_by(Favourite.created_at.desc())
+    ).scalars().all()
+    return {'tracks': dump_tracks(db, user.id, list(rows))}
+
+
+@router.post('/favourites')
+def add_favourite(payload: dict, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `add favourite` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    track_id = _check_id(str(payload.get('trackId') or ''))
+    loved = toggle_favourite(db, user.id, track_id) if payload.get('toggle') else True
+    if not payload.get('toggle'):
+        track = db.get(Track, track_id)
+        if track is None:
+            raise http_error(404, 'Song not found.')
+        existing = db.scalar(select(Favourite).where(Favourite.user_id == user.id, Favourite.track_id == track_id))
+        if existing is None:
+            from .library import check_favourite_quota
+            check_favourite_quota(db, user.id)
+            db.add(Favourite(id=uuid.uuid4().hex, user_id=user.id, track_id=track_id, created_at=time.time()))
+            loved = True
+        else:
+            loved = True
+    return {'favourite': loved, 'trackId': track_id}
+
+
+@router.delete('/favourites/{track_id}')
+def delete_favourite(track_id: str, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `delete favourite` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    track_id = _check_id(track_id)
+    row = db.scalar(select(Favourite).where(Favourite.user_id == user.id, Favourite.track_id == track_id))
+    if row is not None:
+        db.delete(row)
+    return {'favourite': False, 'trackId': track_id}
+
+
+@router.post('/favourites/{track_id}')
+def favourite_toggle(track_id: str, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `favourite toggle` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    loved = toggle_favourite(db, user.id, _check_id(track_id))
+    return {'favourite': loved, 'trackId': track_id}
+
+
+@router.get('/downloads')
+def downloads(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `downloads` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    library_ids = select(LibraryItem.track_id).where(LibraryItem.user_id == user.id)
+    rows = db.scalars(
+        select(Job)
+        .where(Job.status != 'ready')
+        .where(or_(
+            Job.user_id == user.id,
+            (Job.track_id.in_(library_ids)) & (Job.status.in_(ACTIVE)),
+        ))
+        .order_by(Job.created_at.desc())
+        .limit(120)
+    ).all()
+    from .worker_health import status as worker_status
+    return {'jobs': [job_dict(job) for job in rows], 'summary': download_counts(db, user.id), 'worker': worker_status(db)}
+
+
+@router.post('/downloads')
+def create_download(payload: dict, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `create download` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    track, job, created = enqueue(db, user, payload or {})
+    body = {
+        'track': dump_tracks(db, user.id, [track])[0],
+        'job': job_dict(job) if job is not None else None,
+        'created': created,
+    }
+    return JSONResponse(body, status_code=201 if created else 200)
+
+
+@router.delete('/downloads/{job_id}')
+def cancel_download(job_id: str, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `cancel download` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    job = _own_job(db, user.id, _check_id(job_id))
+    if job.status in ACTIVE:
+        job.status = 'cancelled'
+        job.finished_at = time.time()
+        job.error = 'Cancelled'
+        track = db.get(Track, job.track_id)
+        if track is not None and track.status != 'ready':
+            track.status = 'missing'
+        return {'job': job_dict(job)}
+    if job.status in {'failed', 'cancelled'}:
+        db.delete(job)
+        return {'ok': True}
+    raise http_error(409, 'That song is already stored. Remove it from your library to delete the file.')
+
+
+@router.post('/downloads/{job_id}/retry')
+def retry_download(job_id: str, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `retry download` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    job = _own_job(db, user.id, _check_id(job_id))
+    if job.status not in {'failed', 'cancelled'}:
+        raise http_error(409, 'That download is not waiting for a retry.')
+    from .admin_limits import import_admission
+    import_admission(db, user, {})
+    from .admin_settings import audit
+    audit(db,user.username,'song.import',job.track_id,'Retry')
+    if free_or_raise():
+        pass
+    job.status = 'queued'
+    job.progress = 0
+    job.error = ''
+    job.attempts = 0
+    job.started_at = None
+    job.finished_at = None
+    job.heartbeat_at = None
+    job.created_at = time.time()
+    track = db.get(Track, job.track_id)
+    if track is not None and track.status != 'ready':
+        track.status = 'pending'
+    return {'job': job_dict(job), 'track': dump_tracks(db, user.id, [track])[0] if track else None}
+
+
+def free_or_raise() -> bool:
+    """Handle the `free or raise` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    from .library import free_disk
+    if free_disk() < get_settings().min_free_bytes:
+        raise http_error(507, 'Not enough free disk space to store more music.')
+    return True
+
+
+def _own_job(db: Session, user_id: str, job_id: str) -> Job:
+    """Provide the internal `own job` helper. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    job = db.get(Job, job_id)
+    if job is None:
+        raise http_error(404, 'Download not found.')
+    in_library = db.scalar(
+        select(LibraryItem.id).where(LibraryItem.user_id == user_id, LibraryItem.track_id == job.track_id)
+    )
+    if job.user_id != user_id and not in_library:
+        raise http_error(404, 'Download not found.')
+    return job
+
+
+@router.get('/playlists')
+def playlists(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `playlists` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    return {'playlists': playlist_summaries(db, user.id)}
+
+
+@router.post('/playlists')
+def post_playlist(payload: dict, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `post playlist` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    row = create_playlist(db, user.id, str(payload.get('name') or ''), str(payload.get('description') or ''))
+    return JSONResponse(playlist_dict(db, row, user.id), status_code=201)
+
+
+@router.get('/playlists/{playlist_id}')
+def get_playlist(playlist_id: str, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `get playlist` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    row = _own_playlist(db, user.id, _check_id(playlist_id))
+    return playlist_dict(db, row, user.id)
+
+
+@router.patch('/playlists/{playlist_id}')
+def patch_playlist(playlist_id: str, payload: dict, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `patch playlist` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    row = _own_playlist(db, user.id, _check_id(playlist_id))
+    if 'name' in payload:
+        name = ' '.join(str(payload.get('name') or '').split())
+        if not name or len(name) > 80:
+            raise http_error(400, 'Give the playlist a name up to 80 characters.')
+        row.name = name
+    if 'description' in payload:
+        description = str(payload.get('description') or '').strip()
+        if len(description) > 200:
+            raise http_error(400, 'Description is too long.')
+        row.description = description
+    return playlist_dict(db, row, user.id)
+
+
+@router.delete('/playlists/{playlist_id}')
+def delete_playlist(playlist_id: str, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `delete playlist` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    row = _own_playlist(db, user.id, _check_id(playlist_id))
+    db.query(PlaylistTrack).filter(PlaylistTrack.playlist_id == row.id).delete()
+    db.delete(row)
+    return {'ok': True}
+
+
+@router.post('/playlists/{playlist_id}/tracks')
+def post_playlist_track(playlist_id: str, payload: dict, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `post playlist track` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    add_playlist_track(db, user.id, _check_id(playlist_id), _check_id(str(payload.get('trackId') or '')))
+    return playlist_dict(db, _own_playlist(db, user.id, playlist_id), user.id)
+
+
+@router.delete('/playlists/{playlist_id}/tracks/{track_id}')
+def delete_playlist_track(playlist_id: str, track_id: str, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `delete playlist track` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    remove_playlist_track(db, user.id, _check_id(playlist_id), _check_id(track_id))
+    return {'ok': True}
+
+
+def _own_playlist(db: Session, user_id: str, playlist_id: str) -> Playlist:
+    """Provide the internal `own playlist` helper. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    row = db.get(Playlist, playlist_id)
+    if row is None or row.user_id != user_id:
+        raise http_error(404, 'Playlist not found.')
+    return row
+
+
+@router.get('/explore')
+def explore(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `explore` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    ranked = db.execute(
+        select(Track, func.coalesce(func.sum(LibraryItem.play_count), 0).label('plays'))
+        .outerjoin(LibraryItem, LibraryItem.track_id == Track.id)
+        .where(Track.status == 'ready')
+        .group_by(Track.id)
+        .order_by(func.coalesce(func.sum(LibraryItem.play_count), 0).desc(), Track.title.asc())
+        .limit(24)
+    ).all()
+    artists = db.execute(
+        select(Track.artist, func.count(Track.id))
+        .where(Track.status == 'ready', Track.artist != '')
+        .group_by(func.lower(Track.artist))
+        .order_by(func.count(Track.id).desc(), Track.artist.asc())
+        .limit(12)
+    ).all()
+    return {
+        'trending': dump_tracks(db, user.id, [track for track, _plays in ranked]),
+        'artists': [{'name': name, 'count': count} for name, count in artists],
+        'playlists': playlist_summaries(db, user.id),
+    }
+
+
+@router.get('/artists/{name}')
+def artist(name: str, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `artist` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    decoded = name.strip()
+    if not decoded or len(decoded) > 200:
+        raise http_error(400, 'Unknown artist.')
+    rows = list(db.scalars(
+        select(Track).where(func.lower(Track.artist) == decoded.casefold()).order_by(Track.title.asc())
+    ).all())
+    songs: list[dict] = []
+    error = None
+    try:
+        external = cached_external(db, decoded)
+        songs = _present_hits(db, user.id, list(external.get('songs') or []))
+    except Exception as exc:
+        log.warning('artist search failed: %s', exc)
+        error = 'More songs from search are unavailable right now.'
+    return {
+        'name': decoded,
+        'following': is_following(db, user.id, decoded),
+        'tracks': dump_tracks(db, user.id, rows),
+        'songs': songs,
+        'error': error,
+    }
+
+
+@router.post('/follows')
+def post_follow(payload: dict, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `post follow` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    follow_artist(db, user.id, str(payload.get('name') or ''))
+    return {'following': True}
+
+
+@router.delete('/follows/{name}')
+def delete_follow(name: str, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `delete follow` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    unfollow_artist(db, user.id, name)
+    return {'following': False}
+
+
+@router.get('/follows')
+def follows(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `follows` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    rows = db.scalars(select(Follow).where(Follow.user_id == user.id).order_by(Follow.artist_name.asc())).all()
+    return {'artists': [{'name': row.artist_name, 'followedAt': row.created_at} for row in rows]}
+
+
+@router.get('/albums/{name}')
+def album(name: str, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `album` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    decoded = name.strip()
+    if not decoded or len(decoded) > 200:
+        raise http_error(400, 'Unknown album.')
+    rows = list(db.scalars(
+        select(Track).where(func.lower(Track.album) == decoded.casefold()).order_by(Track.title.asc())
+    ).all())
+    artist_name = rows[0].artist if rows else ''
+    return {
+        'name': decoded,
+        'artist': artist_name,
+        'tracks': dump_tracks(db, user.id, rows),
+    }
+
+
+def _audio_type(track: Track, path) -> str:
+    """Provide the internal `audio type` helper. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    mime = (track.mime or '').split(';', 1)[0].strip().lower()
+    if mime.startswith('audio/'):
+        return mime
+    guessed = {
+        '.mp3': 'audio/mpeg',
+        '.m4a': 'audio/mp4',
+        '.mp4': 'audio/mp4',
+        '.aac': 'audio/aac',
+        '.ogg': 'audio/ogg',
+        '.opus': 'audio/ogg',
+        '.wav': 'audio/wav',
+        '.flac': 'audio/flac',
+        '.webm': 'audio/webm',
+    }.get(path.suffix.lower())
+    return guessed or mime or 'application/octet-stream'
+
+
+@router.api_route('/stream/{track_id}', methods=['GET', 'HEAD'])
+def stream(track_id: str, request: Request, t: str = '', db: Session = Depends(get_db)):
+    """Handle the `stream` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    track_id = _check_id(track_id)
+    user = load_user(request, db)
+    user_id = user.id if user is not None else verify_audio_token(track_id, t)
+    if not user_id:
+        raise http_error(401, 'Sign in to play music.')
+    track = db.get(Track, track_id)
+    if track is None or not track.file_name or track.status != 'ready':
+        raise http_error(404, 'Audio is not ready.')
+    from .admin_settings import value
+    if request.headers.get('x-muify-offline') == '1' and not value(db, 'offline_enabled'):
+        raise http_error(403, 'Offline saves are disabled by the administrator.')
+    path = music_path(track.file_name)
+    if not path.is_file():
+        raise http_error(404, 'Audio file is missing.')
+    from .admin_limits import stream_admission
+    stream_admission(db, db.get(User, user_id), track, request, path.stat().st_size)
+    from .admin_settings import value
+    request.state.stream_user = user_id
+    request.state.stream_rates = (value(db, 'aggregate_stream_mbps')*1000000/8, value(db, 'user_stream_kbps')*1000/8)
+    db.commit()
+    # private + max-age lets the browser keep this response for Range seeks.
+    # no-store makes Chrome and Safari discard the media buffer and restart at 0.
+    return FileResponse(
+        path,
+        media_type=_audio_type(track, path),
+        content_disposition_type='inline',
+        headers={'Content-Disposition': 'inline', 'Cache-Control': 'private, max-age=86400'},
+    )
+
+
+@router.get('/artwork/{track_id}')
+def artwork(track_id: str, request: Request, t: str = '', db: Session = Depends(get_db)):
+    """Handle the `artwork` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    track_id = _check_id(track_id)
+    user = load_user(request, db)
+    user_id = user.id if user is not None else verify_audio_token(track_id, t)
+    from .admin_auth import allowed_account
+    token_user = db.get(User, user_id) if user_id else None
+    if not token_user or not allowed_account(token_user):
+        raise http_error(401, 'Sign in to use your library.')
+    track = db.get(Track, track_id)
+    if track is None:
+        raise http_error(404, 'Artwork not found.')
+    path = artwork_file(track)
+    if path is None:
+        raise http_error(404, 'Artwork not found.')
+    return FileResponse(path, media_type='image/jpeg', headers={'Cache-Control': 'private, no-store'})
+
+
+@router.get('/playback-settings')
+def playback_settings(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Handle the `playback settings` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    from .admin_settings import value
+    return {key:value(db,key) for key in ('prefetch_enabled','prefetch_bytes','offline_enabled','announcement')}

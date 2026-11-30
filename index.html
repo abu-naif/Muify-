@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1A5C4A" id="theme-color">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Muify">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon-192.png?v=87" type="image/png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v=87">
+  <link rel="stylesheet" href="/styles.css?v=87">
+  <title>Muify</title>
+  <script>
+    (() => {
+      const saved = localStorage.getItem('senak-theme') || localStorage.getItem('songkeep-theme');
+      const dark = saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+      if (dark) {
+        document.documentElement.classList.add('dark');
+        const theme = document.getElementById('theme-color');
+        if (theme) theme.setAttribute('content', '#111714');
+      }
+    })();
+  </script>
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <div class="brand">
+        <img class="brand-mark" src="/icons/icon-192.png?v=87" width="44" height="44" alt="Muify">
+        <div>
+          <p class="eyebrow" id="account-label">Private library</p>
+          <h1>Muify</h1>
+        </div>
+      </div>
+      <div class="header-actions">
+        <div class="menu" id="menu">
+          <button type="button" class="menu-btn" id="menu-btn" aria-label="More options" aria-haspopup="true" aria-expanded="false">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="5" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="19" r="1.8" fill="currentColor"/></svg>
+          </button>
+          <div class="menu-panel" id="menu-panel" hidden>
+            <button type="button" class="menu-item theme-item" id="theme-btn">
+              <span class="menu-item-icon">
+                <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0-5a1 1 0 0 1 1 1v1a1 1 0 1 1-2 0V3a1 1 0 0 1 1-1zm0 18a1 1 0 0 1 1 1v1a1 1 0 1 1-2 0v-1a1 1 0 0 1 1-1zM3 11a1 1 0 0 1 1-1h1a1 1 0 1 1 0 2H4a1 1 0 0 1-1-1zm16 0a1 1 0 0 1 1-1h1a1 1 0 1 1 0 2h-1a1 1 0 0 1-1-1zM5.64 5.64a1 1 0 0 1 1.41 0l.71.71A1 1 0 1 1 6.35 7.76l-.71-.71a1 1 0 0 1 0-1.41zm11.31 11.31a1 1 0 0 1 1.41 0l.71.71a1 1 0 0 1-1.41 1.41l-.71-.71a1 1 0 0 1 0-1.41zM18.36 5.64a1 1 0 0 1 0 1.41l-.71.71a1 1 0 1 1-1.41-1.41l.71-.71a1 1 0 0 1 1.41 0zM6.35 16.24a1 1 0 0 1 0 1.41l-.71.71A1 1 0 0 1 4.23 17l.71-.71a1 1 0 0 1 1.41 0z"/></svg>
+                <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M20.5 14.3A8.5 8.5 0 0 1 9.7 3.5a7 7 0 1 0 10.8 10.8z"/></svg>
+              </span>
+              <span class="menu-item-copy">
+                <strong id="theme-label">Dark mode</strong>
+                <small id="theme-hint">Switch appearance</small>
+              </span>
+            </button>
+            <button type="button" class="menu-item" id="refresh-btn">
+              <span class="menu-item-icon">
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.1A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+              </span>
+              <span class="menu-item-copy">
+                <strong>Refresh</strong>
+                <small>Reload the whole app</small>
+              </span>
+            </button>
+            <button type="button" class="menu-item" id="logout-btn">
+              <span class="menu-item-icon">
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M10 4a1 1 0 0 1 1 1v6h6.6l-1.3-1.3a1 1 0 1 1 1.4-1.4l3 3a1 1 0 0 1 0 1.4l-3 3a1 1 0 0 1-1.4-1.4L17.6 13H11v6a1 1 0 1 1-2 0V5a1 1 0 0 1 1-1zM5 5h4a1 1 0 0 0 0-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4a1 1 0 1 0 0-2H5V5z"/></svg>
+              </span>
+              <span class="menu-item-copy">
+                <strong>Log out</strong>
+                <small id="logout-hint">Sign out of Muify</small>
+              </span>
+            </button>
+            <button type="button" class="menu-item" id="downloads-btn">
+              <span class="menu-item-icon">
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 3a1 1 0 0 1 1 1v8.6l2.3-2.3a1 1 0 1 1 1.4 1.4l-4 4a1 1 0 0 1-1.4 0l-4-4a1 1 0 1 1 1.4-1.4L11 12.6V4a1 1 0 0 1 1-1zM5 18a1 1 0 0 1 1-1h12a1 1 0 1 1 0 2H6a1 1 0 0 1-1-1z"/></svg>
+              </span>
+              <span class="menu-item-copy">
+                <strong>Downloaded songs</strong>
+                <small>Open offline library</small>
+              </span>
+            </button>
+            <div class="menu-item menu-version" id="version-item" role="status" aria-live="polite">
+              <span class="menu-item-icon">
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm-.1 3.2c.7 0 1.2.2 1.6.6.4.4.6.9.6 1.5 0 .5-.1.9-.4 1.2l-1.9 2.2v.5h-1.5v-.9c0-.4.1-.7.3-1l2-2.2c.1-.2.2-.4.2-.6 0-.2-.1-.4-.2-.5-.2-.1-.4-.2-.7-.2-.5 0-.9.3-1 .8l-1.5-.3c.2-1.1 1.1-1.8 2.5-1.8zM11 16.2h1.6V18H11v-1.8z"/></svg>
+              </span>
+              <span class="menu-item-copy">
+                <strong id="version-label">Version …</strong>
+                <small id="version-hint">Checking for updates…</small>
+              </span>
+            </div>
+          </div>
+        </div>
+        <button type="button" class="ghost" id="install-btn" hidden>Install</button>
+      </div>
+    </header>
+
+    <section class="auth-view" id="auth-view" hidden>
+      <div class="auth-card">
+        <p class="lede" id="auth-lede">Sign in to hear your own songs. Each account has a private shelf.</p>
+        <div class="auth-switch" role="tablist">
+          <button type="button" id="auth-tab-login" class="is-on">Sign in</button>
+          <button type="button" id="auth-tab-signup">Create account</button>
+        </div>
+        <form id="auth-form" class="auth-form">
+          <label>Username
+            <input id="auth-username" name="username" autocomplete="username" autocapitalize="none" required minlength="3" maxlength="24" placeholder="yourname">
+          </label>
+          <label>Password
+            <input id="auth-password" name="password" type="password" autocomplete="current-password" required minlength="8" placeholder="At least 8 characters">
+          </label>
+          <button type="submit" id="auth-submit">Sign in</button>
+        </form>
+        <p class="status" id="auth-status" role="status"></p>
+      </div>
+    </section>
+
+    <main id="home-view" hidden>
+      <div class="search-wrap">
+        <div class="search-shell">
+          <span class="search-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M10.5 3a7.5 7.5 0 0 1 5.9 12.1l3.8 3.8a1 1 0 0 1-1.4 1.4l-3.8-3.8A7.5 7.5 0 1 1 10.5 3zm0 2a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11z"/></svg>
+          </span>
+          <label class="sr-only" for="song-search">Search songs</label>
+          <input id="song-search" type="search" enterkeyhint="search" autocomplete="off" placeholder="Search songs">
+          <button type="button" class="search-clear" id="search-clear" hidden aria-label="Clear search">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12 10.6 7.4 6A1 1 0 0 0 6 7.4L10.6 12 6 16.6A1 1 0 1 0 7.4 18L12 13.4 16.6 18A1 1 0 0 0 18 16.6L13.4 12 18 7.4A1 1 0 0 0 16.6 6z"/></svg>
+          </button>
+        </div>
+        <p class="search-hint" id="search-hint" role="status"></p>
+      </div>
+
+      <section class="hero-panel" id="hero-panel">
+        <button type="button" class="load-song-toggle" id="load-song-toggle" aria-expanded="false" aria-controls="load-song-body">
+          <span class="load-song-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M11 5a1 1 0 1 1 2 0v6h6a1 1 0 1 1 0 2h-6v6a1 1 0 1 1-2 0v-6H5a1 1 0 1 1 0-2h6V5z"/></svg>
+          </span>
+          <span class="load-song-copy">
+            <strong>Load song</strong>
+            <small>Paste a YouTube link</small>
+          </span>
+          <span class="load-song-chevron" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M7.4 9.4 12 14l4.6-4.6L18 10.8l-6 6-6-6z"/></svg>
+          </span>
+        </button>
+        <div class="load-song-body" id="load-song-body" aria-hidden="true">
+          <div class="load-song-inner">
+            <form id="add-form" class="link-form">
+              <label class="sr-only" for="song-url">YouTube song link</label>
+              <input id="song-url" name="url" type="url" inputmode="url" autocomplete="off" placeholder="https://youtube.com/watch?v=…" required>
+              <button type="submit" id="add-btn">Keep song</button>
+            </form>
+            <p class="status" id="status" role="status"></p>
+          </div>
+        </div>
+      </section>
+
+      <section class="library-panel">
+        <div class="panel-heading">
+          <h2 id="library-heading">Songs available to hear</h2>
+          <div class="panel-tools">
+            <span id="library-count">0 / 1000</span>
+          </div>
+        </div>
+        <ul id="library" class="library"></ul>
+      </section>
+    </main>
+
+    <section class="downloads-view" id="downloads-view" hidden>
+      <div class="downloads-top">
+        <button type="button" class="back-btn" id="downloads-back" aria-label="Back to shelf">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg>
+        </button>
+        <div class="downloads-heading">
+          <p class="eyebrow">Offline library</p>
+          <h2>Downloaded songs</h2>
+        </div>
+      </div>
+      <p class="downloads-lede">Songs you keep offline live here. Use the download icon in the player to save one.</p>
+      <div class="offline-list" id="offline-list"></div>
+    </section>
+  </div>
+
+  <div class="update-banner" id="update-banner" hidden>
+    <span>Update available</span>
+    <button type="button" id="update-refresh">Refresh</button>
+  </div>
+
+  <section class="confirm-dialog" id="logout-dialog" hidden aria-modal="true" role="dialog" aria-labelledby="logout-dialog-title">
+    <button type="button" class="confirm-scrim" id="logout-dialog-scrim" aria-label="Cancel logout"></button>
+    <div class="confirm-card">
+      <div class="confirm-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="28" height="28"><path fill="currentColor" d="M10 4a1 1 0 0 1 1 1v6.6l2.3-2.3a1 1 0 1 1 1.4 1.4l-4 4a1 1 0 0 1-1.4 0l-4-4a1 1 0 1 1 1.4-1.4L9 11.6V5a1 1 0 0 1 1-1zm-5 12a1 1 0 0 1 1 1v1h12v-1a1 1 0 1 1 2 0v2a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-2a1 1 0 0 1 1-1z"/></svg>
+      </div>
+      <p class="eyebrow">Account</p>
+      <h2 id="logout-dialog-title">Log out of Muify?</h2>
+      <p class="confirm-copy" id="logout-dialog-copy">You’ll leave your private shelf on this phone. Songs stay saved — just sign in again to hear them.</p>
+      <div class="confirm-actions">
+        <button type="button" class="confirm-no" id="logout-no">Stay signed in</button>
+        <button type="button" class="confirm-yes" id="logout-yes">Yes, log out</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="song-detail" id="song-detail" hidden aria-modal="true" role="dialog" aria-labelledby="detail-title">
+    <button type="button" class="song-detail-scrim" id="song-detail-scrim" aria-label="Close song details"></button>
+    <div class="song-detail-sheet">
+      <div class="song-detail-handle" aria-hidden="true"><span></span></div>
+      <div class="song-detail-top">
+        <button type="button" class="detail-close" id="detail-close" aria-label="Close">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12 19 6.4 17.6 5 12 10.6z"/></svg>
+        </button>
+        <p class="eyebrow">Song details</p>
+        <span class="detail-top-spacer" aria-hidden="true"></span>
+      </div>
+      <div class="song-detail-body">
+        <div class="detail-art" id="detail-art" aria-hidden="true">
+          <img src="/icons/icon-512.png?v=87" alt="" width="160" height="160" decoding="async">
+          <div class="detail-art-ring"></div>
+        </div>
+        <h2 id="detail-title">—</h2>
+        <p id="detail-uploader" class="detail-uploader"></p>
+        <dl class="detail-stats">
+          <div>
+            <dt>Length</dt>
+            <dd id="detail-duration">—</dd>
+          </div>
+          <div>
+            <dt>Size</dt>
+            <dd id="detail-size">—</dd>
+          </div>
+          <div>
+            <dt>Your plays</dt>
+            <dd id="detail-plays">—</dd>
+          </div>
+          <div>
+            <dt>Source</dt>
+            <dd id="detail-source">YouTube</dd>
+          </div>
+        </dl>
+        <p class="detail-note" id="detail-note"></p>
+        <button type="button" class="detail-play" id="detail-play">
+          <span class="detail-play-glow" aria-hidden="true"></span>
+          <span class="detail-play-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="28" height="28"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
+          </span>
+          <span class="detail-play-copy">
+            <strong id="detail-play-label">Play song</strong>
+            <small id="detail-play-hint">Full-screen player</small>
+          </span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <div class="mini-player" id="mini-player" hidden>
+    <button type="button" class="mini-open" id="mini-open" aria-label="Open full player">
+      <img src="/icons/icon-192.png?v=87" alt="" width="44" height="44">
+      <span>
+        <strong id="mini-title">—</strong>
+        <small id="mini-meta">Now playing</small>
+      </span>
+    </button>
+    <button type="button" class="mini-toggle" id="mini-toggle" aria-label="Play">
+      <svg class="icon-play" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
+      <svg class="icon-pause" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+    </button>
+  </div>
+
+  <section class="player-screen" id="player-panel" hidden aria-modal="true" role="dialog" aria-label="Now playing">
+    <div class="sheet-handle" id="sheet-handle" aria-hidden="true"><span></span></div>
+    <div class="player-top" id="player-top">
+      <button type="button" class="chevron-btn" id="collapse-btn" aria-label="Close player and browse songs">
+        <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M7.4 9.4 12 14l4.6-4.6L18 10.8l-6 6-6-6z"/></svg>
+      </button>
+      <p class="eyebrow">Now playing</p>
+      <button type="button" class="chevron-btn save-btn" id="download-btn" aria-label="Keep this song offline">
+        <svg class="icon-download" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 3a1 1 0 0 1 1 1v8.6l2.3-2.3a1 1 0 1 1 1.4 1.4l-4 4a1 1 0 0 1-1.4 0l-4-4a1 1 0 1 1 1.4-1.4L11 12.6V4a1 1 0 0 1 1-1zM5 18a1 1 0 0 1 1-1h12a1 1 0 1 1 0 2H6a1 1 0 0 1-1-1z"/></svg>
+        <svg class="icon-saved" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M9.2 16.6 5 12.4a1 1 0 0 1 1.4-1.4l2.8 2.8 8.4-8.4a1 1 0 1 1 1.4 1.4l-9.1 9.1a1 1 0 0 1-1.4-.3z"/></svg>
+      </button>
+    </div>
+
+    <div class="player-body">
+      <div class="art-block">
+        <div class="art" id="art">
+          <img src="/icons/icon-512.png?v=87" alt="" width="280" height="280" decoding="async">
+          <div class="art-ring" aria-hidden="true"></div>
+        </div>
+        <div class="wave" id="wave" aria-hidden="true">
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        </div>
+      </div>
+
+      <div class="now-copy">
+        <h2 id="now-title">—</h2>
+        <p id="now-meta"></p>
+      </div>
+
+      <div class="scrub">
+        <input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Seek">
+        <div class="times">
+          <span id="time-current">0:00</span>
+          <span id="time-total">0:00</span>
+        </div>
+      </div>
+
+      <div class="transport">
+        <button type="button" class="icon-btn" id="back-btn" aria-label="Back 10 seconds">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M11 18V6l-8.5 6L11 18zm1.5 0 8.5-6-8.5-6v12z"/></svg>
+        </button>
+        <button type="button" class="play-btn" id="toggle-btn" aria-label="Play">
+          <svg class="icon-play" viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
+          <svg class="icon-pause" viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="currentColor" d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+        </button>
+        <button type="button" class="icon-btn" id="fwd-btn" aria-label="Next song">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M5 6v12l10-6L5 6zm11-1h2.5v14H16V5z"/></svg>
+        </button>
+      </div>
+
+      <div class="player-foot">
+        <label class="volume">
+          <span class="sr-only">Volume</span>
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M5 9v6h4l5 5V4L9 9H5zm11.5 3a3.5 3.5 0 0 0-1.8-3.1v6.2A3.5 3.5 0 0 0 16.5 12z"/></svg>
+          <input id="volume" type="range" min="0" max="1" step="0.01" value="1">
+        </label>
+        <p class="cache-note" id="cache-note" hidden></p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Keep audio outside the player panel; use a real HTTP src (not blob) so iPhone can keep playing in background. -->
+  <audio id="player" playsinline webkit-playsinline x-webkit-airplay="allow" preload="none"></audio>
+
+  <script>
+    // Paint the saved shelf before app.js. Do not set audio src here — that
+    // download was delaying the song list on phones.
+    (() => {
+      try {
+        const user = JSON.parse(localStorage.getItem('senak-last-user') || 'null');
+        if (!user?.id) return;
+        const auth = document.getElementById('auth-view');
+        const home = document.getElementById('home-view');
+        const menu = document.getElementById('menu');
+        const label = document.getElementById('account-label');
+        if (auth) auth.hidden = true;
+        if (home) home.hidden = false;
+        if (menu) menu.hidden = false;
+        if (label) label.textContent = user.displayName || user.username || 'Private library';
+
+        const raw = JSON.parse(localStorage.getItem(`senak-library-cache:${user.id}`) || 'null');
+        const songs = Array.isArray(raw?.songs) ? raw.songs.slice() : [];
+        songs.sort((a, b) => (b.playCount || 0) - (a.playCount || 0)
+          || (b.sitePlays || 0) - (a.sitePlays || 0)
+          || (b.lastPlayed || 0) - (a.lastPlayed || 0));
+        const count = document.getElementById('library-count');
+        const library = document.getElementById('library');
+        if (count) count.textContent = `${songs.length} / 1000`;
+        if (library && songs.length) {
+          const fragment = document.createDocumentFragment();
+          for (const song of songs) {
+            const item = document.createElement('li');
+            item.className = 'song-row';
+            item.dataset.id = song.id || '';
+            const copy = document.createElement('div');
+            copy.className = 'song-copy';
+            const title = document.createElement('strong');
+            title.textContent = song.title || 'Untitled';
+            const meta = document.createElement('span');
+            const plays = song.playCount || 0;
+            meta.textContent = [
+              song.uploader || 'YouTube',
+              plays ? (plays === 1 ? '1 play' : `${plays} plays`) : 'New',
+            ].join(' · ');
+            copy.append(title, meta);
+            const hint = document.createElement('span');
+            hint.className = 'song-open-hint';
+            hint.textContent = 'Details';
+            item.append(copy, hint);
+            fragment.appendChild(item);
+          }
+          library.replaceChildren(fragment);
+        }
+
+        const saved = JSON.parse(localStorage.getItem(`senak-playback:${user.id}`) || 'null');
+        const song = saved?.song;
+        if (!song?.title) return;
+        const mini = document.getElementById('mini-player');
+        const title = document.getElementById('mini-title');
+        const meta = document.getElementById('mini-meta');
+        if (title) title.textContent = song.title || '—';
+        if (meta) meta.textContent = song.uploader || 'Ready';
+        if (mini) {
+          mini.hidden = false;
+          mini.classList.add('is-visible');
+          document.body.classList.add('has-mini');
+        }
+      } catch (_) { /* ignore */ }
+    })();
+  </script>
+  <script src="/app.js?v=87" defer></script>
+</body>
+</html>

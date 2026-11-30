@@ -1,0 +1,17 @@
+{
+  "id": "/muify",
+  "name": "Muify",
+  "short_name": "Muify",
+  "description": "Private self-hosted music for desktop and Android.",
+  "lang": "en",
+  "start_url": "/?app=muify",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#170D19",
+  "theme_color": "#170D19",
+  "icons": [
+    {"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ]
+}
