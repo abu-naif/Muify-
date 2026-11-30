@@ -39,6 +39,7 @@ function clearSession() {
 }
 
 const restored = storedSession()
+let retryBoot = false
 
 // useSession: frontend state, API, or UI behavior for this part of Muify.
 export const useSession = create<SessionState>((set, get) => ({
@@ -46,13 +47,17 @@ export const useSession = create<SessionState>((set, get) => ({
   settings: restored?.settings ?? null,
   booted: false,
   boot: async () => {
+    const accountId = get().user?.id
+    retryBoot = false
     try {
       // data: frontend state, API, or UI behavior for this part of Muify.
       const data = await api<{ user: User; settings: Settings; stats?: unknown }>('/api/me')
+      if (get().user?.id !== accountId) return
       writeSession(data.user, data.settings)
       remember(data.user.id, '/api/me', data)
       set({ user: data.user, settings: data.settings, booted: true })
     } catch (error) {
+      if (get().user?.id !== accountId) return
       if (error instanceof ApiError && error.status === 401) {
         const previous = get().user?.id
         if (previous) dropAccount(previous)
@@ -60,6 +65,7 @@ export const useSession = create<SessionState>((set, get) => ({
         set({ user: null, settings: null, booted: true })
         return
       }
+      retryBoot = true
       set({ booted: true })
     }
   },
@@ -78,3 +84,9 @@ export const useSession = create<SessionState>((set, get) => ({
 }))
 
 bindUser(() => useSession.getState().user?.id || '')
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('muify-server-reconnected', () => {
+    if (retryBoot) void useSession.getState().boot()
+  })
+}

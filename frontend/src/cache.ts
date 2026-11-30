@@ -208,7 +208,7 @@ export function query<T>(userId: string, path: string, stale = STALE): { cached:
 
 // prefetch: frontend state, API, or UI behavior for this part of Muify.
 export function prefetch(userId: string, paths: string[]) {
-  for (const path of paths) query(userId, path)
+  for (const path of paths) void query(userId, path).fresh.catch(() => undefined)
 }
 
 // subscribe: frontend state, API, or UI behavior for this part of Muify.
@@ -255,7 +255,7 @@ export function dropAccount(userId: string) {
 }
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('online', () => {
+  const refresh = () => {
     const userId = userIdGetter()
     if (!userId) return
     // prefix: frontend state, API, or UI behavior for this part of Muify.
@@ -265,5 +265,7 @@ if (typeof window !== 'undefined') {
       const path = id.slice(prefix.length)
       void query(userId, path, 0).fresh.catch(() => undefined)
     }
-  })
+  }
+  window.addEventListener('online', refresh)
+  window.addEventListener('muify-server-reconnected', refresh)
 }

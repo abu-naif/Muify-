@@ -15,7 +15,11 @@ def main():
     del args.origin, args.no_browser
     import uvicorn
     print(f'Muify ready at http://{args.host}:{args.port}')
-    uvicorn.run('backend.app.main:app', host=args.host, port=args.port, log_level='info')
+    # Open update streams and slow audio requests have a bounded shutdown wait.
+    uvicorn.run(
+        'backend.app.main:app', host=args.host, port=args.port, log_level='info',
+        timeout_graceful_shutdown=5,
+    )
 
 
 if __name__ == '__main__':

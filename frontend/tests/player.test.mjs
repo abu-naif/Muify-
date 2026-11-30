@@ -10,21 +10,47 @@ const bundle = await rolldown({
   plugins: [{ name: 'player-test-boundaries', resolveId(source, importer) {
     if (importer === playerPath && ['./api', './cache', './offline', './session'].includes(source)) return '\0test:' + source
   }, load(id) {
-    if (id === '\0test:./api') return `export async function api(path){globalThis.requests.push(path);if(globalThis.apiGate)await globalThis.apiGate();if(path.includes('/tracks/')||path==='/api/downloads')return globalThis.workerUnavailable?{track:{...globalThis.fresh,status:'pending',streamUrl:null},jobs:[{trackId:globalThis.fresh.id,status:'queued',progress:0}],worker:{state:'unavailable',message:'The download worker is unavailable. Your song is still queued.'}}:{track:globalThis.nextTrack||globalThis.fresh,jobs:[]};if(path.includes('/playback-settings'))return {prefetch_enabled:false,prefetch_bytes:131072};return {historyId:'history'}}`
+    if (id === '\0test:./api') return `
+      export const isConnectionError = error => error?.status === 503
+      export async function api(path, options) {
+        globalThis.requests.push(path)
+        if (globalThis.apiGate) await globalThis.apiGate()
+        if (path === '/api/playback-position') {
+          if (options?.method === 'PUT') {
+            globalThis.checkpoints.push(JSON.parse(options.body))
+            return { ok: true }
+          }
+          return globalThis.savedPlayback
+        }
+        if (path.includes('/tracks/') || path === '/api/downloads') {
+          if (globalThis.serverDown) throw Object.assign(new Error('Service unavailable'), { status: 503 })
+          return globalThis.workerUnavailable
+            ? { track: { ...globalThis.fresh, status: 'pending', streamUrl: null },
+                jobs: [{ trackId: globalThis.fresh.id, status: 'queued', progress: 0 }],
+                worker: { state: 'unavailable', message: 'The download worker is unavailable. Your song is still queued.' } }
+            : { track: globalThis.nextTrack || globalThis.fresh, jobs: [] }
+        }
+        if (path.includes('/playback-settings')) return { prefetch_enabled: false, prefetch_bytes: 131072 }
+        return { historyId: 'history' }
+      }`
     if (id === '\0test:./cache') return 'export function invalidate(){}'
     if (id === '\0test:./offline') return 'export async function deviceAudioUrl(){return null}'
-    if (id === '\0test:./session') return 'export const useSession={getState:()=>({settings:{autoDownload:true}})}'
+    if (id === '\0test:./session') return 'export const useSession={getState:()=>({user:globalThis.playerUser,settings:{autoDownload:true}})}'
   }}],
 })
 const { output } = await bundle.generate({ format: 'esm' })
 await bundle.close()
 const saved = new Map()
 globalThis.localStorage = { getItem: key => saved.get(key) ?? null, setItem: (k, v) => saved.set(k, v), removeItem: key => saved.delete(key) }
-globalThis.window = { localStorage: globalThis.localStorage, location: { href: 'https://muify.test/', origin: 'https://muify.test' }, setTimeout }
+globalThis.window = Object.assign(new EventTarget(), {
+  localStorage: globalThis.localStorage,
+  location: { href: 'https://muify.test/', origin: 'https://muify.test' },
+  setTimeout,
+})
 Object.defineProperty(globalThis, 'navigator', { value: { onLine: true }, configurable: true })
 globalThis.requests = []
 globalThis.fresh = { id: 'song', videoId: 'aaaaaaaaaaa', title: 'Song', artist: 'Artist', album: '', status: 'ready', duration: 120, streamUrl: '/api/stream/song?t=fresh' }
-const { usePlayer } = await import('data:text/javascript;base64,' + Buffer.from(output[0].code).toString('base64'))
+const { usePlayer, setPlaybackAccount, restorePlaybackPosition } = await import('data:text/javascript;base64,' + Buffer.from(output[0].code).toString('base64'))
 class Media extends EventTarget {
   dataset = {}; volume = 1; preload = ''; duration = 120; readyState = 4; paused = true; seeking = false; ended = false; error = null
   buffered = { length: 1, start: () => 0, end: () => 20 }; playbackRate = 1; assignments = []; _time = 0; _src = ''
@@ -262,4 +288,66 @@ test('ended advances exactly one track and an interrupted play stays resumable',
   await wait(15)
   assert.equal(media.paused, false)
   assert.ok(media.src.endsWith('/api/stream/queue-a?t=1'))
+})
+
+test('a network media error retries across a server restart and preserves position', async () => {
+  const media = new Media()
+  usePlayer.getState().bind(media)
+  await usePlayer.getState().playTracks([globalThis.fresh])
+  media._time = 37
+  media.dispatchEvent(new Event('timeupdate'))
+  globalThis.serverDown = true
+  const initialRequests = requests.length
+  try {
+    media.error = { code: 2 }
+    media.dispatchEvent(new Event('error'))
+    assert.equal(usePlayer.getState().waiting, true)
+    await wait(1550)
+    assert.ok(requests.slice(initialRequests).includes('/api/tracks/song'))
+    assert.equal(usePlayer.getState().currentTime, 37)
+
+    globalThis.serverDown = false
+    window.dispatchEvent(new Event('muify-server-reconnected'))
+    await wait(30)
+    assert.equal(media.error, null)
+    assert.equal(media.currentTime, 37)
+    assert.equal(usePlayer.getState().playing, true)
+  } finally {
+    globalThis.serverDown = false
+    usePlayer.getState().stopForAccess()
+  }
+})
+
+test('the account checkpoint restores paused and saves playback after resuming', async () => {
+  const media = new Media()
+  usePlayer.getState().bind(media)
+  globalThis.playerUser = { id: 'listener' }
+  globalThis.checkpoints = []
+  globalThis.savedPlayback = { userId: 'listener', playback: { track: globalThis.fresh, position: 42 } }
+  try {
+    setPlaybackAccount('listener')
+    await restorePlaybackPosition('listener')
+    assert.equal(usePlayer.getState().queue[0].id, globalThis.fresh.id)
+    assert.equal(usePlayer.getState().currentTime, 42)
+    assert.equal(media.paused, true)
+    assert.deepEqual(globalThis.checkpoints, [])
+
+    usePlayer.getState().toggle()
+    await wait(20)
+    assert.equal(media.currentTime, 42)
+    assert.equal(media.paused, false)
+    media._time = 47
+    media.dispatchEvent(new Event('timeupdate'))
+    usePlayer.getState().toggle()
+    await wait(20)
+    assert.deepEqual(globalThis.checkpoints.at(-1), { userId: 'listener', trackId: globalThis.fresh.id, position: 47 })
+
+    globalThis.playerUser = { id: 'other-account' }
+    setPlaybackAccount('other-account')
+    await restorePlaybackPosition('other-account')
+    assert.deepEqual(usePlayer.getState().queue, [])
+  } finally {
+    globalThis.playerUser = undefined
+    setPlaybackAccount('')
+  }
 })

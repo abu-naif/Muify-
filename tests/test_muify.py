@@ -297,6 +297,43 @@ def test_overlapping_catalogue_searches_share_one_fetch(client, monkeypatch):
     assert started == ['shared query']
 
 
+def test_playback_position_is_shared_across_logins_and_scoped_to_the_account(client, monkeypatch):
+    from fastapi.testclient import TestClient
+    from backend.app.worker import process_next
+
+    _fake_acquire(monkeypatch)
+    user = signup(client)
+    track = client.post('/api/downloads', json={'videoId': VIDEO}).json()['track']
+    process_next()
+    endpoint = '/api/playback-position'
+    checkpoint = {'userId': user['id'], 'trackId': track['id'], 'position': 37.5}
+    assert client.get(endpoint).json()['playback'] is None
+    assert client.post(f"/api/tracks/{track['id']}/play").status_code == 200
+
+    second_device = TestClient(client.app)
+    assert second_device.get(endpoint).status_code == 401
+    assert second_device.post('/api/login', json={
+        'username': user['username'], 'password': 'correct horse battery',
+    }).status_code == 200
+    fallback = second_device.get(endpoint).json()['playback']
+    assert fallback['track']['id'] == track['id']
+    assert fallback['position'] is None
+
+    assert client.put(endpoint, json=checkpoint).status_code == 200
+    saved = second_device.get(endpoint).json()['playback']
+    assert saved['position'] == 37.5
+    assert saved['track']['id'] == track['id']
+    assert saved['track']['streamUrl']
+
+    assert second_device.put(endpoint, json={**checkpoint, 'position': 51}).status_code == 200
+    assert client.get(endpoint).json()['playback']['position'] == 51
+
+    signup(second_device, username='another_listener')
+    assert second_device.get(endpoint).json()['playback'] is None
+    assert second_device.put(endpoint, json=checkpoint).status_code == 409
+    assert client.get(endpoint).json()['playback']['position'] == 51
+
+
 def test_playlists_favourites_and_history(client, monkeypatch):
     from backend.app.worker import process_next
     _fake_acquire(monkeypatch)

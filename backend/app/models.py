@@ -78,6 +78,13 @@ class LibraryItem(Base):
     __table_args__ = (UniqueConstraint('user_id', 'track_id', name='uq_library_user_track'),)
 
 
+class PlaybackPosition(Base):
+    __tablename__ = 'playback_positions'
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    track_id: Mapped[str] = mapped_column(ForeignKey('tracks.id', ondelete='CASCADE'), nullable=False, index=True)
+    position: Mapped[float] = mapped_column(Float, nullable=False)
+
+
 class Job(Base):
     __tablename__ = 'jobs'
     id: Mapped[str] = mapped_column(String, primary_key=True)

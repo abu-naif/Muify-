@@ -71,10 +71,11 @@ export function SubscriptionMonitor() {
     const foreground = () => { if (!document.hidden) void refresh() }
     document.addEventListener('visibilitychange', foreground)
     window.addEventListener('online', foreground)
+    window.addEventListener('muify-server-reconnected', foreground)
     window.addEventListener('muify-subscription-required', denied)
     window.addEventListener('muify-refresh-subscription', foreground)
     void refresh()
-    return () => { stopped = true; clearTimeout(timer); document.removeEventListener('visibilitychange', foreground); window.removeEventListener('online', foreground); window.removeEventListener('muify-subscription-required', denied); window.removeEventListener('muify-refresh-subscription', foreground) }
+    return () => { stopped = true; clearTimeout(timer); document.removeEventListener('visibilitychange', foreground); window.removeEventListener('online', foreground); window.removeEventListener('muify-server-reconnected', foreground); window.removeEventListener('muify-subscription-required', denied); window.removeEventListener('muify-refresh-subscription', foreground) }
   }, [user?.id])
   useEffect(() => { if (message) { const id = setTimeout(() => setMessage(''), 7000); return () => clearTimeout(id) } }, [message])
   return message ? <div role="status" className="fixed inset-x-4 top-4 z-[100] mx-auto flex max-w-lg items-center gap-3 rounded-2xl border border-gold/30 bg-side p-4 text-sm text-gold shadow-lift"><Crown size={20} />{message}<button aria-label="Dismiss" className="ml-auto p-2" onClick={() => setMessage('')}>×</button></div> : null

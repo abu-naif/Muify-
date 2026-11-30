@@ -9,7 +9,9 @@ import time
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -45,7 +47,7 @@ from .library import (
     unfollow_artist,
     user_context,
 )
-from .models import Favourite, Follow, History, Job, LibraryItem, Playlist, PlaylistTrack, PushSubscription, Track, User
+from .models import Favourite, Follow, History, Job, LibraryItem, PlaybackPosition, Playlist, PlaylistTrack, PushSubscription, Track, User
 from .updates import frontend_revision, vapid_public_key
 from .search import cached_external, search_local, song_from_link
 from .security import (
@@ -1019,3 +1021,52 @@ def playback_settings(user: User = Depends(require_user), db: Session = Depends(
     """Handle the `playback settings` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
     from .admin_settings import value
     return {key:value(db,key) for key in ('prefetch_enabled','prefetch_bytes','offline_enabled','announcement')}
+
+
+class PlaybackCheckpoint(BaseModel):
+    userId: str
+    trackId: str
+    position: float = Field(ge=0, allow_inf_nan=False)
+
+
+@router.get('/playback-position')
+def get_playback_position(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    saved = db.get(PlaybackPosition, user.id)
+    track = db.get(Track, saved.track_id) if saved else None
+    position = None
+    if track is not None and track.status == 'ready' and track.file_name:
+        position = min(saved.position, track.duration) if track.duration > 0 else saved.position
+    else:
+        track = db.scalar(
+            select(Track)
+            .join(History, History.track_id == Track.id)
+            .where(History.user_id == user.id, Track.status == 'ready', Track.file_name != '')
+            .order_by(History.played_at.desc(), History.id.desc())
+            .limit(1)
+        )
+    if track is None or track.status != 'ready' or not track.file_name:
+        return {'userId': user.id, 'playback': None}
+    return {
+        'userId': user.id,
+        'playback': {
+            'track': dump_tracks(db, user.id, [track])[0],
+            'position': position,
+        },
+    }
+
+
+@router.put('/playback-position')
+def save_playback_position(payload: PlaybackCheckpoint, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    if payload.userId != user.id:
+        raise http_error(409, 'The signed-in account has changed.')
+    track = db.get(Track, _check_id(payload.trackId))
+    if track is None or track.status != 'ready' or not track.file_name:
+        raise http_error(404, 'Audio is not ready.')
+    position = min(payload.position, track.duration) if track.duration > 0 else payload.position
+    statement = insert(PlaybackPosition).values(user_id=user.id, track_id=track.id, position=position)
+    db.execute(statement.on_conflict_do_update(
+        index_elements=[PlaybackPosition.user_id],
+        set_={'track_id': track.id, 'position': position},
+    ))
+    db.commit()
+    return {'ok': True}

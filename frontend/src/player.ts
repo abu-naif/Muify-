@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import { api } from './api'
+import { api, isConnectionError } from './api'
 import { invalidate } from './cache'
 import { deviceAudioUrl } from './offline'
 import { useSession } from './session'
@@ -10,6 +10,7 @@ export type RepeatMode = 'off' | 'all' | 'one'
 export type BufferRange = [number, number]
 
 type PlayerState = {
+  accountId: string
   queue: Track[]
   index: number
   shuffle: boolean
@@ -51,7 +52,10 @@ let primedUrl = ''
 // playbackSettings: frontend state, API, or UI behavior for this part of Muify.
 let playbackSettings = { prefetch_enabled: false, prefetch_bytes: 131072 }
 let playbackSettingsAt = 0
-let recoveryPosition = 0
+let recoveryTimer: ReturnType<typeof setTimeout> | undefined
+let recoveryRequest: AbortController | undefined
+let recoveryDelay = 1500
+let recoveryReloads = 0
 let seekTimer: ReturnType<typeof setTimeout> | null = null
 let pendingSeek: number | null = null
 let seekIntent: number | null = null
@@ -64,6 +68,54 @@ let mediaActionsBound = false
 let resumeArmed = false
 let gestureHook = false
 let lastPositionPublish = 0
+let playedTrackId = ''
+
+type Checkpoint = { userId: string; trackId: string; position: number }
+type SavedPlayback = { userId: string; playback: { track: Track; position: number | null } | null }
+let lastCheckpoint: Checkpoint | undefined
+let pendingCheckpoint: Checkpoint | undefined
+let savingCheckpoint = false
+let lastCheckpointTime = 0
+let restoringCheckpoint: symbol | undefined
+
+async function flushCheckpoint() {
+  if (savingCheckpoint || !pendingCheckpoint || !navigator.onLine) return
+  const checkpoint = pendingCheckpoint
+  if (checkpoint.userId !== useSession.getState().user?.id) return
+  savingCheckpoint = true
+  pendingCheckpoint = undefined
+  try {
+    await api('/api/playback-position', {
+      method: 'PUT',
+      body: JSON.stringify(checkpoint),
+      keepalive: true,
+      signal: AbortSignal.timeout?.(8000),
+    })
+  } catch (error) {
+    if (isConnectionError(error) && checkpoint.userId === useSession.getState().user?.id) {
+      pendingCheckpoint ??= checkpoint
+      return
+    }
+  } finally {
+    savingCheckpoint = false
+  }
+  if (pendingCheckpoint) void flushCheckpoint()
+}
+
+function savePosition(force = false) {
+  const now = Date.now()
+  if (!force && now - lastCheckpointTime < 5000) return
+  const state = usePlayer.getState()
+  const track = state.queue[state.index]
+  if (!state.accountId || track?.status !== 'ready' || !playedTrackId || playedTrackId !== track.id) return
+  if (state.accountId !== useSession.getState().user?.id || !Number.isFinite(state.currentTime)) return
+  const position = Math.round(Math.max(0, state.currentTime) * 10) / 10
+  if (lastCheckpoint?.trackId !== track.id || lastCheckpoint.position !== position) {
+    lastCheckpoint = pendingCheckpoint = { userId: state.accountId, trackId: track.id, position }
+    lastCheckpointTime = now
+  }
+  void flushCheckpoint()
+}
 
 // errorName: frontend state, API, or UI behavior for this part of Muify.
 function errorName(error: unknown) {
@@ -231,6 +283,7 @@ function clearSeek() {
 // releaseSource: frontend state, API, or UI behavior for this part of Muify.
 function releaseSource(element: HTMLAudioElement) {
   clearSeek()
+  playedTrackId = ''
   if (!element.src) return
   releasing = true
   try {
@@ -247,6 +300,7 @@ function releaseSource(element: HTMLAudioElement) {
 function commitSource(element: HTMLAudioElement, url: string) {
   const next = absoluteUrl(url)
   clearSeek()
+  playedTrackId = ''
   if (element.src === next) {
     try { element.currentTime = 0 } catch { /* Metadata may still be loading. */ }
     return
@@ -324,30 +378,97 @@ function bindMediaActions() {
     try { session.setActionHandler(name, handler) } catch { /* This browser does not expose that media action. */ }
   }
   bindAction('play', () => {
-    wantPlayback = true
     const element = audio
     const state = usePlayer.getState()
-    if (!element?.src || element.error) {
-      if (state.queue[state.index]) {
-        recoveryPosition = state.currentTime
-        void load(state.index)
-      }
-
-      return
-    }
+    if (!element?.src) { void load(state.index, false, state.currentTime); return }
+    wantPlayback = true
+    if (element.error) { void recoverPlayback(); return }
     void element.play().catch((error: unknown) => {
       if (interrupted(error)) noteInterruption()
+      else scheduleRecovery()
     })
   })
-  bindAction('pause', () => {
-    wantPlayback = false
-    audio?.pause()
-  })
+  bindAction('pause', pausePlayback)
   bindAction('previoustrack', () => usePlayer.getState().previous())
   bindAction('nexttrack', () => usePlayer.getState().next())
   bindAction('seekto', (details) => {
     if (typeof details.seekTime === 'number') usePlayer.getState().seek(details.seekTime)
   })
+}
+
+function cancelRecovery() {
+  clearTimeout(recoveryTimer)
+  recoveryTimer = undefined
+  recoveryRequest?.abort()
+  recoveryRequest = undefined
+}
+
+function pausePlayback() {
+  wantPlayback = false
+  generation++
+  advancing = false
+  cancelRecovery()
+  audio?.pause()
+  usePlayer.setState({ playing: false, waiting: false, pending: null })
+  savePosition(true)
+}
+
+function scheduleRecovery(delay = recoveryDelay) {
+  if (!wantPlayback || recoveryTimer || recoveryRequest) return
+  recoveryTimer = setTimeout(() => {
+    recoveryTimer = undefined
+    void recoverPlayback()
+  }, delay)
+}
+
+async function recoverPlayback() {
+  const element = audio
+  if (!element || !wantPlayback || recoveryRequest) return
+  const { queue, index, currentTime } = usePlayer.getState()
+  const track = queue[index]
+  if (!track) return
+  cancelRecovery()
+  if (!navigator.onLine) {
+    scheduleRecovery(5000)
+    return
+  }
+  if (track.status !== 'ready' || !track.id) {
+    void load(index, false, currentTime)
+    return
+  }
+  const token = ++generation
+  const controller = new AbortController()
+  recoveryRequest = controller
+  usePlayer.setState({ waiting: true, error: '', currentTime })
+  let fresh: Track
+  try {
+    const timeout = setTimeout(() => controller.abort('timeout'), 6000)
+    try {
+      const result = await api<{ track: Track }>(`/api/tracks/${track.id}`, { signal: controller.signal, cache: 'no-store' })
+      fresh = result.track
+    } finally {
+      clearTimeout(timeout)
+    }
+  } catch (error) {
+    if (recoveryRequest !== controller || token !== generation || !wantPlayback) return
+    recoveryRequest = undefined
+    if (isConnectionError(error) || controller.signal.reason === 'timeout') {
+      recoveryDelay = Math.min(recoveryDelay * 2, 10000)
+      scheduleRecovery()
+      return
+    }
+    wantPlayback = false
+    usePlayer.setState({ waiting: false, playing: false, error: error instanceof Error ? error.message : 'Could not recover playback.' })
+    return
+  }
+  if (recoveryRequest !== controller || token !== generation || !wantPlayback) return
+  recoveryRequest = undefined
+  const state = usePlayer.getState()
+  if (state.queue[state.index]?.id !== track.id) return
+  recoveryReloads += 1
+  releaseSource(element)
+  usePlayer.setState({ queue: state.queue.map((item, i) => i === state.index ? fresh : item) })
+  void load(state.index, false, state.currentTime)
 }
 
 // retryPlayback: frontend state, API, or UI behavior for this part of Muify.
@@ -359,11 +480,14 @@ function retryPlayback() {
   const state = usePlayer.getState()
   const track = state.queue[state.index]
   if (!track) return
+  if (recoveryTimer || element.error) {
+    void recoverPlayback()
+    return
+  }
   // A download is still resolving. Let that attempt call play() when the file exists.
   if (state.waiting && !element.src) return
   if (!element.src || !elementMatchesSelection(element)) {
-    recoveryPosition = state.currentTime
-    void load(state.index)
+    void load(state.index, false, state.currentTime)
     return
   }
   void element.play().then(() => {
@@ -385,9 +509,22 @@ function armResume() {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
     retryPlayback()
   }
-  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible)
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) savePosition(true)
+      else onVisible()
+    })
+  }
   window.addEventListener('pageshow', onVisible)
   window.addEventListener('focus', onVisible)
+  const reconnect = () => {
+    if (recoveryTimer) void recoverPlayback()
+    else retryPlayback()
+    void flushCheckpoint()
+  }
+  window.addEventListener('online', reconnect)
+  window.addEventListener('muify-server-reconnected', reconnect)
+  window.addEventListener('pagehide', () => savePosition(true))
 }
 
 // iOS will not start audio that never began before the screen locked, and a
@@ -396,8 +533,9 @@ function armResume() {
 // requires a gesture. Playback that already started keeps running where the
 // platform allows background audio.
 function noteInterruption() {
-  wantPlayback = true
+  if (!wantPlayback) return
   const element = audio
+  advancing = false
   usePlayer.setState({
     waiting: false,
     playing: Boolean(element && !element.paused && !element.ended),
@@ -450,6 +588,8 @@ function playNow(index: number, auto = false) {
   const element = audio
   const track = usePlayer.getState().queue[index]
   if (!element || !track?.streamUrl) return false
+  cancelRecovery()
+  recoveryReloads = 0
   const token = ++generation
   advancing = true
   endedArmed = false
@@ -458,8 +598,8 @@ function playNow(index: number, auto = false) {
   // lock-screen card updates instead of disappearing in the gap.
   publishSession(track, true, true, 0)
   commitSource(element, track.streamUrl)
-  const pendingPlay = element.play()
   usePlayer.setState({ currentTime: 0, duration: track.duration || 0, bufferedRanges: [], index, waiting: true, error: '', pending: null, playing: true })
+  const pendingPlay = element.play()
   publishSession(track, true, true, 0)
   void pendingPlay.then(() => {
     if (token !== generation || !elementMatchesSelection(element)) return
@@ -471,14 +611,14 @@ function playNow(index: number, auto = false) {
     void rememberPlay(track)
     prepareAhead()
   }).catch((error: unknown) => {
-    advancing = false
     if (token !== generation) return
+    advancing = false
     if (interrupted(error)) {
       noteInterruption()
       return
     }
-    if (auto && skipFailed(index)) return
-    void load(index, auto)
+    if (auto && element.error?.code === 3 && skipFailed(index)) return
+    scheduleRecovery()
   })
   return true
 }
@@ -530,6 +670,8 @@ function onEnded() {
     wantPlayback = false
     const track = state.queue[state.index]
     if (track) publishSession(track, false)
+    usePlayer.setState({ currentTime: 0 })
+    savePosition(true)
     if (element.src) releaseSource(element)
     usePlayer.setState({ playing: false, waiting: false, currentTime: 0, bufferedRanges: [] })
     return
@@ -538,18 +680,18 @@ function onEnded() {
 }
 
 // load: frontend state, API, or UI behavior for this part of Muify.
-async function load(index: number, auto = false) {
+async function load(index: number, auto = false, restorePosition = 0) {
   const token = ++generation
   const track = usePlayer.getState().queue[index]
   if (!track || !audio) return
-  const restorePosition = recoveryPosition
-  recoveryPosition = 0
+  cancelRecovery()
   clearSeek()
+  advancing = true
   endedArmed = false
-  wantPlayback = true
   const readyNow = Boolean(track.streamUrl && (track.status === 'ready' || track.streamUrl.startsWith('blob:')))
   if (!readyNow) releaseSource(audio)
-  else audio.pause()
+  else if (!audio.paused) audio.pause()
+  wantPlayback = true
   usePlayer.setState({
     currentTime: restorePosition > 0 ? restorePosition : 0,
     duration: track.duration || 0,
@@ -587,8 +729,10 @@ async function load(index: number, auto = false) {
       pending: null,
     }))
     publishSession(ready, true, true, restorePosition > 0 ? restorePosition : 0)
+    wantPlayback = true
     await audio.play()
     if (token !== generation) return
+    advancing = false
     autoSkips = 0
     armEndedSoon()
     publishSession(ready, true, true, audio.currentTime || 0)
@@ -596,9 +740,16 @@ async function load(index: number, auto = false) {
     prepareAhead()
   } catch (error) {
     if (token !== generation) return
+    advancing = false
     if (error instanceof Error && error.message === 'cancelled') return
     if (interrupted(error)) {
       noteInterruption()
+      return
+    }
+    if (isConnectionError(error) || (audio?.error && track.status === 'ready' && [2, 4].includes(audio.error.code) && recoveryReloads < 3)) {
+      usePlayer.setState({ waiting: true, pending: null, playing: false, error: 'Reconnecting to Muify…' })
+      recoveryDelay = Math.min(recoveryDelay * 2, 10000)
+      scheduleRecovery()
       return
     }
     if (auto && skipFailed(index)) return
@@ -617,6 +768,7 @@ async function playSong(tracks: Track[] | Track, start = 0) {
   // queue: frontend state, API, or UI behavior for this part of Muify.
   const queue = (Array.isArray(tracks) ? tracks : [tracks]).filter((track) => track && (track.id || track.videoId))
   if (!queue.length) return
+  recoveryReloads = 0
   const index = Math.min(Math.max(start, 0), queue.length - 1)
   const current = queue[index]
   const state = usePlayer.getState()
@@ -641,6 +793,7 @@ async function playSong(tracks: Track[] | Track, start = 0) {
 
 // usePlayer: frontend state, API, or UI behavior for this part of Muify.
 export const usePlayer = create<PlayerState>()(persist((set, get) => ({
+  accountId: useSession.getState().user?.id || '',
   queue: [],
   index: 0,
   shuffle: false,
@@ -660,9 +813,10 @@ export const usePlayer = create<PlayerState>()(persist((set, get) => ({
     element.volume = get().volume
     if (element.dataset.bound === '1') return
     element.dataset.bound = '1'
+    armResume()
     // stamp: frontend state, API, or UI behavior for this part of Muify.
     const stamp = () => {
-      if (!element.src || element.readyState === 0) return
+      if (!element.src || element.error || element.readyState === 0) return
       if (!elementMatchesSelection(element)) return
       const live = element.currentTime || 0
       const hold = seekIntent != null && (pendingSeek != null || Math.abs(live - seekIntent) > 0.75)
@@ -673,6 +827,7 @@ export const usePlayer = create<PlayerState>()(persist((set, get) => ({
         bufferedRanges: readRanges(element),
       })
       sendProgress(hold && seekIntent != null ? seekIntent : live)
+      if (wantPlayback && !element.paused && element.readyState >= 3) savePosition()
       const track = get().queue[get().index]
       if (track && !element.paused) publishSession(track, true, false)
     }
@@ -707,22 +862,32 @@ export const usePlayer = create<PlayerState>()(persist((set, get) => ({
     })
     element.addEventListener('pause', () => {
       const atEnd = Number.isFinite(element.duration) && element.duration > 0 && element.currentTime >= element.duration - 0.35
-      if (advancing || releasing || element.seeking || seekIntent != null || element.ended || atEnd) return
+      if (advancing || releasing || element.seeking || seekIntent != null || element.ended || atEnd || element.error) return
       // The platform may pause the element when the screen locks. That is not
       // a user pause, and clearing the intent would stop the resume path.
       if (typeof document !== 'undefined' && document.hidden && wantPlayback) return
+      if (wantPlayback && (recoveryTimer || recoveryRequest)) return
       wantPlayback = false
       set({ playing: false, waiting: false })
+      cancelRecovery()
+      savePosition(true)
       const track = get().queue[get().index]
       if (track) publishSession(track, false)
     })
-    element.addEventListener('waiting', () => set({ waiting: true }))
+    const buffering = () => {
+      if (!wantPlayback || !elementMatchesSelection(element) || element.readyState >= 3) return
+      set({ waiting: true })
+      scheduleRecovery(6000)
+    }
+    element.addEventListener('waiting', buffering)
+    element.addEventListener('stalled', buffering)
     element.addEventListener('seeking', () => {
       set({ waiting: !element.paused && element.readyState < 3 })
     })
     element.addEventListener('seeked', () => {
       seekIntent = null
       stamp()
+      savePosition(true)
       set({ waiting: !element.paused && element.readyState < 3 })
     })
     element.addEventListener('canplay', () => {
@@ -733,60 +898,62 @@ export const usePlayer = create<PlayerState>()(persist((set, get) => ({
       advancing = false
       autoSkips = 0
       wantPlayback = true
+      cancelRecovery()
+      recoveryDelay = 1500
+      recoveryReloads = 0
       armEndedSoon()
       set({ waiting: false, playing: true, error: '' })
       const track = get().queue[get().index]
-      if (track) publishSession(track, true, true, element.currentTime || 0)
+      if (track) {
+        playedTrackId = track.id
+        savePosition(true)
+        publishSession(track, true, true, element.currentTime || 0)
+      }
       prepareAhead()
     })
     element.addEventListener('ended', () => onEnded())
     bindMediaActions()
     element.addEventListener('error', () => {
-      if (advancing || releasing || !element.src) return
-      wantPlayback = false
+      if (releasing || !element.src || !elementMatchesSelection(element)) return
       const live = Number.isFinite(element.currentTime) ? element.currentTime : 0
-      const remembered = seekIntent ?? stablePosition
-      const position = live > 0.5 ? live : (remembered || get().currentTime || 0)
-      set({ playing: false, waiting: false, currentTime: position, error: 'Playback stopped before the song finished.' })
+      const position = seekIntent ?? (live > 0.5 ? live : (stablePosition || get().currentTime || 0))
+      if (wantPlayback && element.error && [2, 4].includes(element.error.code) && recoveryReloads < 3) {
+        set({ playing: false, waiting: true, currentTime: position, error: 'Reconnecting to Muify…' })
+        scheduleRecovery()
+      } else {
+        wantPlayback = false
+        cancelRecovery()
+        set({ playing: false, waiting: false, currentTime: position, error: 'Playback stopped before the song finished.' })
+      }
     })
   },
   playSong: (track) => playSong(track),
   playTracks: (tracks, start = 0) => playSong(tracks, start),
   toggle: () => {
     if (!audio) return
+    if (recoveryRequest || (wantPlayback && get().waiting && audio.error)) { pausePlayback(); return }
     if (!audio.src) {
       const { queue, index, currentTime } = get()
-      if (queue[index]) {
-        recoveryPosition = currentTime
-        void load(index)
-      }
+      if (queue[index]) void load(index, false, currentTime)
       return
     }
-    // recover: frontend state, API, or UI behavior for this part of Muify.
-    const recover = () => {
-      const live = Number.isFinite(audio?.currentTime) ? audio!.currentTime : 0
-      recoveryPosition = live > 0.5 ? live : (stablePosition || get().currentTime)
-      // A fresh detail response renews expired media tokens and recovers a failed source.
-      const { queue, index } = get()
-      const track = queue[index]
-      if (!track) return
-      set({ waiting: true, error: '' })
-      void api<{ track: Track }>(`/api/tracks/${track.id}`).then(({ track: fresh }) => {
-        set({ queue: get().queue.map((item, i) => i === index ? fresh : item) })
-        return load(index)
-      }).catch((error: unknown) => set({ waiting: false, playing: false, error: error instanceof Error ? error.message : 'Could not recover playback.' }))
+    if (audio.error || get().error) {
+      wantPlayback = true
+      recoveryReloads = 0
+      void recoverPlayback()
+      return
     }
-    if (audio.error || get().error) { recover(); return }
     if (audio.paused || get().waiting) {
       wantPlayback = true
       set({ error: '' })
+      const token = generation
       void audio.play().catch((error: unknown) => {
+        if (token !== generation || !wantPlayback) return
         if (interrupted(error)) noteInterruption()
-        else recover()
+        else void recoverPlayback()
       })
     } else {
-      wantPlayback = false
-      audio.pause()
+      pausePlayback()
     }
   },
   next: () => {
@@ -795,7 +962,7 @@ export const usePlayer = create<PlayerState>()(persist((set, get) => ({
     endedArmed = false
     const nextIndex = upcomingIndex(state)
     if (nextIndex == null) {
-      wantPlayback = false
+      pausePlayback()
       const track = state.queue[state.index]
       if (track) publishSession(track, false)
       set({ playing: false, waiting: false })
@@ -869,26 +1036,32 @@ export const usePlayer = create<PlayerState>()(persist((set, get) => ({
     if (index === state.index) {
       if (queue.length) void load(nextIndex)
       else {
+        wantPlayback = false
+        generation++
+        cancelRecovery()
         if (audio) releaseSource(audio)
-        set({ playing: false, currentTime: 0, duration: 0, bufferedRanges: [] })
+        set({ playing: false, waiting: false, pending: null, currentTime: 0, duration: 0, bufferedRanges: [] })
       }
     }
   },
   stopForAccess: () => {
     generation++
+    cancelRecovery()
     advancing = false
     wantPlayback = false
     endedArmed = false
     autoSkips = 0
     historyId = ''
+    reportedFor = ''
     if (audio) releaseSource(audio)
-    set({ playing: false, waiting: false, pending: null, currentTime: 0, duration: 0, bufferedRanges: [] })
+    set({ playing: false, waiting: false, pending: null, currentTime: 0, duration: 0, bufferedRanges: [], error: '' })
     if ('mediaSession' in navigator) { navigator.mediaSession.playbackState = 'none'; navigator.mediaSession.metadata = null }
   },
   clearError: () => set({ error: '' }),
 }), {
   name: 'muify-player',
   partialize: (state) => ({
+    accountId: state.accountId,
     queue: state.queue,
     index: state.index,
     shuffle: state.shuffle,
@@ -899,6 +1072,60 @@ export const usePlayer = create<PlayerState>()(persist((set, get) => ({
     duration: state.duration,
   }),
 }))
+
+export function setPlaybackAccount(accountId: string) {
+  const player = usePlayer.getState()
+  if (accountId === player.accountId && (accountId || !player.queue.length)) return
+  player.stopForAccess()
+  lastCheckpoint = undefined
+  pendingCheckpoint = undefined
+  lastCheckpointTime = 0
+  restoringCheckpoint = undefined
+  usePlayer.setState({ accountId, queue: [], index: 0, order: [], shuffle: false, repeat: 'off' })
+}
+
+export async function restorePlaybackPosition(accountId: string) {
+  const player = usePlayer.getState()
+  if (!accountId || player.accountId !== accountId || wantPlayback || player.waiting || !navigator.onLine) return
+  if (restoringCheckpoint || savingCheckpoint || pendingCheckpoint) return
+  const token = generation
+  const request = Symbol()
+  restoringCheckpoint = request
+  try {
+    const { userId, playback } = await api<SavedPlayback>('/api/playback-position', {
+      cache: 'no-store',
+      signal: AbortSignal.timeout?.(8000),
+    })
+    const state = usePlayer.getState()
+    if (!playback || userId !== accountId || state.accountId !== accountId || token !== generation || wantPlayback) return
+    if (state.currentTime !== player.currentTime || state.queue !== player.queue) return
+    const { track } = playback
+    // Listening history identifies the song but has no playback timestamp.
+    if (playback.position === null && state.queue[state.index]) return
+    const position = playback.position ?? 0
+    if (state.queue[state.index]?.id === track.id && Math.abs(state.currentTime - position) < 0.5) return
+    const existingIndex = state.queue.findIndex((item) => item.id === track.id)
+    const queue = existingIndex < 0 ? [track] : state.queue.map((item, i) => i === existingIndex ? track : item)
+    if (audio) releaseSource(audio)
+    usePlayer.setState({
+      queue,
+      index: Math.max(0, existingIndex),
+      order: existingIndex < 0 ? [0] : state.order,
+      playing: false,
+      waiting: false,
+      currentTime: position,
+      duration: track.duration,
+      bufferedRanges: [],
+      error: '',
+      pending: null,
+    })
+    publishSession(track, false, true, position)
+  } catch {
+    // Keep the device's playback state until the account is reachable.
+  } finally {
+    if (restoringCheckpoint === request) restoringCheckpoint = undefined
+  }
+}
 
 // currentTrack: frontend state, API, or UI behavior for this part of Muify.
 export function currentTrack(): Track | null {

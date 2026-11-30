@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api } from '../api'
+import { api, noteServerAvailable, noteServerUnavailable } from '../api'
 import { useSession } from '../session'
 import { shouldAskForUpdateNotices } from '../notifyChoice'
 import { pageRevision, reloadApp } from '../version'
@@ -66,22 +66,28 @@ export function UpdateBar() {
       source.onmessage = (event) => {
         try {
           const payload = JSON.parse(event.data) as { revision?: string }
-          if (payload.revision) accept(payload.revision)
+          if (payload.revision) {
+            noteServerAvailable()
+            accept(payload.revision)
+          }
         } catch {
           /* Ignore a malformed update frame. */
         }
       }
       source.onerror = () => {
+        noteServerUnavailable()
         source?.close()
         timer = window.setTimeout(connect, 3000)
       }
     }
     connect()
     const poll = window.setInterval(() => {
-      void fetch('/api/version', { cache: 'no-store' })
-        .then((response) => response.json())
-        .then((payload: { revision?: string }) => {
-          if (payload.revision) accept(payload.revision)
+      void api<{ revision?: string }>('/api/version', { cache: 'no-store' })
+        .then((payload) => {
+          if (payload.revision) {
+            noteServerAvailable()
+            accept(payload.revision)
+          }
         })
         .catch(() => undefined)
     }, 8000)

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect } from 'react'
 import { Navigate, Outlet, Route, Routes, useLocation, type Location } from 'react-router-dom'
 import { Shell } from './components/Shell'
 import { UpdateBar } from './components/UpdateBar'
@@ -36,7 +36,7 @@ const StatsPage = lazy(() => import('./pages/More').then((module) => ({ default:
 const Explore = lazy(() => import('./pages/Search').then((module) => ({ default: module.Explore })))
 // SearchPage: frontend state, API, or UI behavior for this part of Muify.
 const SearchPage = lazy(() => import('./pages/Search').then((module) => ({ default: module.SearchPage })))
-import { usePlayer } from './player'
+import { restorePlaybackPosition, setPlaybackAccount, usePlayer } from './player'
 import { useSession } from './session'
 
 // App: frontend state, API, or UI behavior for this part of Muify.
@@ -149,8 +149,31 @@ function persistentAudio() {
 function AudioEngine() {
   // bind: frontend state, API, or UI behavior for this part of Muify.
   const bind = usePlayer((state) => state.bind)
+  const user = useSession((state) => state.user)
+  const accountId = user?.id || ''
+  const access = musicAccess(user)
   useEffect(() => {
     bind(persistentAudio())
   }, [bind])
+  useLayoutEffect(() => setPlaybackAccount(accountId), [accountId])
+  useEffect(() => {
+    if (!accountId || !access) return
+    const restore = () => {
+      if (!document.hidden) void restorePlaybackPosition(accountId)
+    }
+    restore()
+    window.addEventListener('focus', restore)
+    window.addEventListener('pageshow', restore)
+    window.addEventListener('online', restore)
+    window.addEventListener('muify-server-reconnected', restore)
+    document.addEventListener('visibilitychange', restore)
+    return () => {
+      window.removeEventListener('focus', restore)
+      window.removeEventListener('pageshow', restore)
+      window.removeEventListener('online', restore)
+      window.removeEventListener('muify-server-reconnected', restore)
+      document.removeEventListener('visibilitychange', restore)
+    }
+  }, [accountId, access])
   return null
 }
