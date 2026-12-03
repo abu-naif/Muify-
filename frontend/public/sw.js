@@ -1,4 +1,4 @@
-const CACHE = 'muify-shell-v109'
+const CACHE = 'muify-shell-v110'
 
 // launchUrl: legacy Muify client behavior used by the previous single-file interface.
 function launchUrl() {

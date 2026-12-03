@@ -504,10 +504,14 @@ export function QueuePage() {
       <h1 className="mb-4 text-3xl font-semibold">Play queue</h1>
       {queue.length === 0 && <Empty title="Queue is empty" body="Play a song or an album and the upcoming tracks land here." />}
       {queue.map((track, item) => (
-        <div key={`${track.videoId}-${item}`} className={item === index ? 'rounded-2xl bg-white/5' : ''}>
-          <TrackRow track={track} tracks={queue} index={item} />
-          <div className="flex justify-end pr-2">
-            <button type="button" className="-mt-10 mb-2 min-h-11 px-3 text-xs text-mist" onClick={() => usePlayer.getState().removeAt(item)}>Remove</button>
+        <div key={`${track.videoId}-${item}`}>
+          {item === index + 1 && <h2 className="mb-2 mt-6 text-sm uppercase tracking-[0.14em] text-lavender">Up next</h2>}
+          <div className={item === index ? 'rounded-2xl bg-white/5' : ''}>
+            <TrackRow track={track} tracks={queue} index={item} />
+            <div className="flex items-center justify-end gap-3 pr-2">
+              {track.suggested && <span className="mb-2 text-xs text-lavender">Suggested</span>}
+              <button type="button" className="-mt-10 mb-2 min-h-11 px-3 text-xs text-mist" onClick={() => usePlayer.getState().removeAt(item)}>Remove</button>
+            </div>
           </div>
         </div>
       ))}

@@ -30,8 +30,20 @@ export function SeekBar({ currentTime, duration, ranges }: { currentTime: number
   )
 }
 
+function useUpNext() {
+  const queue = usePlayer((state) => state.queue)
+  const index = usePlayer((state) => state.index)
+  const order = usePlayer((state) => state.order)
+  const shuffle = usePlayer((state) => state.shuffle)
+  const sequence = shuffle && order.length === queue.length ? order : queue.map((_, item) => item)
+  const place = sequence.indexOf(index)
+  const next = place < 0 ? undefined : queue[sequence[place + 1]]
+  return next ?? null
+}
+
 export function PlayerBar() {
   const track = usePlayer((state) => state.queue[state.index] ?? null)
+  const upNext = useUpNext()
   const playing = usePlayer((state) => state.playing)
   const waiting = usePlayer((state) => state.waiting)
   const currentTime = usePlayer((state) => state.currentTime)
@@ -51,6 +63,7 @@ export function PlayerBar() {
         <span className="min-w-0">
           <span className="block truncate font-medium">{track?.title || pending?.title}</span>
           <span className="block truncate text-sm text-mist">{track?.artist || pending?.status}</span>
+          {upNext && <span className="block truncate text-xs text-lavender">Up next · {upNext.title}</span>}
         </span>
       </Link>
       <div className="min-w-0 flex-1">
@@ -87,6 +100,7 @@ export function PlayerBar() {
 
 export function MiniPlayer({ count = 0, docked = false }: { count?: number; docked?: boolean }) {
   const track = usePlayer((state) => state.queue[state.index] ?? null)
+  const upNext = useUpNext()
   const playing = usePlayer((state) => state.playing)
   const pending = usePlayer((state) => state.pending)
   const error = usePlayer((state) => state.error)
@@ -106,7 +120,7 @@ export function MiniPlayer({ count = 0, docked = false }: { count?: number; dock
           <Artwork src={track?.artworkUrl} title={track?.title || 'Muify'} className="h-11 w-11" />
           <span className="min-w-0">
             <span className="block truncate text-sm font-medium">{track?.title || pending?.title}</span>
-            <span className="block truncate text-xs text-mist">{error || (pending ? `${pending.status} ${pending.progress}%` : waiting && playing ? 'Buffering…' : track?.artist)}</span>
+            <span className="block truncate text-xs text-mist">{error || (pending ? `${pending.status} ${pending.progress}%` : waiting && playing ? 'Buffering…' : upNext ? `Up next · ${upNext.title}` : track?.artist)}</span>
           </span>
         </Link>
         {count > 0 && <Link to="/downloads" className="text-xs text-gold">{count}</Link>}
