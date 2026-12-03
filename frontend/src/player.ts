@@ -208,16 +208,259 @@ async function resolveTrack(track: Track, token: number): Promise<Track> {
   throw new Error('The download is taking too long.')
 }
 
+type ListenSource = 'manual' | 'queue' | 'recommendation'
+
+const RECOMMENDATION_BATCH = 10
+const REFILL_WHEN_REMAINING = 3
+
+let listenCursor: { id: string; videoId: string; duration: number; source: ListenSource } | null = null
+let naturalEnd = false
+let fillToken = 0
+let fillChain: Promise<void> = Promise.resolve()
+let emptyRecommendationKey = ''
+
+function postListen(body: Record<string, unknown>) {
+  void api('/api/listening-events', { method: 'POST', body: JSON.stringify(body) }).catch(() => undefined)
+}
+
+function songKey(track: Track | undefined) {
+  return track?.id || track?.videoId || ''
+}
+
+function upcomingCount(state: PlayerState) {
+  const sequence = sequenceOf(state)
+  const place = sequence.indexOf(state.index)
+  if (place < 0) return 0
+  return Math.max(0, sequence.length - place - 1)
+}
+
+function queuedSource(index: number): ListenSource {
+  return usePlayer.getState().queue[index]?.suggested ? 'recommendation' : 'queue'
+}
+
+function asManual(track: Track): Track {
+  if (!track.suggested) return track
+  const next = { ...track }
+  delete next.suggested
+  return next
+}
+
+function cancelRecommendations() {
+  fillToken += 1
+  emptyRecommendationKey = ''
+}
+
+function rememberTransition(track: Track, source: ListenSource) {
+  const heard = listenedSeconds
+  const previous = listenCursor
+  listenCursor = {
+    id: track.id,
+    videoId: track.videoId,
+    duration: track.duration || 0,
+    source,
+  }
+  if (!previous?.videoId || previous.videoId === track.videoId) {
+    naturalEnd = false
+    return
+  }
+  const duration = previous.duration || 0
+  const skipped = !naturalEnd && (duration > 5 ? heard < duration * 0.7 : heard < 30)
+  naturalEnd = false
+  postListen({
+    type: skipped ? 'skip' : 'complete',
+    videoId: previous.videoId,
+    trackId: previous.id || undefined,
+    position: Math.round(heard * 10) / 10,
+    duration,
+    source: previous.source,
+  })
+  postListen({
+    type: 'transition',
+    videoId: track.videoId,
+    trackId: track.id || undefined,
+    fromVideoId: previous.videoId,
+    fromTrackId: previous.id || undefined,
+    position: Math.round(heard * 10) / 10,
+    duration,
+    source,
+  })
+}
+
+function excludeIds(queue: Track[], index: number) {
+  const ids: string[] = []
+  const push = (videoId: string | undefined) => {
+    if (!videoId || videoId.length !== 11 || ids.includes(videoId) || ids.length >= 40) return
+    ids.push(videoId)
+  }
+  push(queue[index]?.videoId)
+  for (let item = index + 1; item < queue.length; item += 1) push(queue[item]?.videoId)
+  for (let item = index - 1; item >= 0; item -= 1) push(queue[item]?.videoId)
+  return ids
+}
+
+function recommendationTrack(item: {
+  track?: Track
+  videoId?: string
+  trackId?: string | null
+  title?: string
+  artist?: string
+  album?: string
+  duration?: number
+  thumbnail?: string
+  status?: string
+}): Track | null {
+  const source = item.track
+  if (source?.videoId) return { ...source, suggested: true }
+  if (!item.videoId) return null
+  return {
+    id: item.trackId || '',
+    videoId: item.videoId,
+    title: item.title || 'Untitled',
+    artist: item.artist || '',
+    album: item.album || '',
+    duration: item.duration || 0,
+    artworkUrl: item.thumbnail || null,
+    status: item.status || 'external',
+    streamUrl: null,
+    suggested: true,
+  }
+}
+
+async function fetchRecommendations(seed: Track, queue: Track[], index: number): Promise<Track[]> {
+  const params = new URLSearchParams({ limit: String(RECOMMENDATION_BATCH) })
+  if (seed.id) params.set('trackId', seed.id)
+  if (seed.videoId) params.set('videoId', seed.videoId)
+  const exclude = excludeIds(queue, index)
+  if (exclude.length) params.set('exclude', exclude.join(','))
+  const body = await api<{ recommendations?: Parameters<typeof recommendationTrack>[0][] }>(`/api/recommendations/next?${params}`)
+  const found: Track[] = []
+  const seen = new Set(queue.map((item) => item.videoId).filter(Boolean))
+  for (const item of body.recommendations || []) {
+    const track = recommendationTrack(item)
+    if (!track?.videoId || seen.has(track.videoId)) continue
+    seen.add(track.videoId)
+    found.push(track)
+  }
+  return found
+}
+
+function appendSuggestions(additions: Track[]) {
+  if (!additions.length) return 0
+  const state = usePlayer.getState()
+  const seen = new Set(state.queue.map((item) => item.videoId).filter(Boolean))
+  const fresh: Track[] = []
+  for (const track of additions) {
+    if (!track.videoId || seen.has(track.videoId)) continue
+    seen.add(track.videoId)
+    fresh.push({ ...track, suggested: true })
+  }
+  if (!fresh.length) return 0
+  const base = state.queue.length
+  const queue = [...state.queue, ...fresh]
+  const order = state.shuffle && state.order.length === base
+    ? [...state.order, ...fresh.map((_, item) => base + item)]
+    : queue.map((_, item) => item)
+  usePlayer.setState({ queue, order })
+  return fresh.length
+}
+
+function dropSuggestions(keepIndex: number) {
+  const state = usePlayer.getState()
+  const queue: Track[] = []
+  const remap = new Map<number, number>()
+  state.queue.forEach((track, index) => {
+    if (track.suggested && index !== keepIndex) return
+    remap.set(index, queue.length)
+    queue.push(index === keepIndex ? asManual(track) : track)
+  })
+  const index = remap.get(keepIndex) ?? 0
+  const order = state.shuffle && state.order.length === state.queue.length
+    ? state.order.flatMap((item) => {
+      const mapped = remap.get(item)
+      return mapped === undefined ? [] : [mapped]
+    })
+    : queue.map((_, item) => item)
+  usePlayer.setState({ queue, index, order })
+  return index
+}
+
+function requestFill(mode: 'append' | 'topup'): Promise<void> {
+  if (mode === 'append') {
+    fillToken += 1
+    emptyRecommendationKey = ''
+  }
+  const token = fillToken
+  const state = usePlayer.getState()
+  const seed = state.queue[state.index]
+  const seedKey = songKey(seed)
+  if (!seed || !seedKey) return Promise.resolve()
+  if (mode === 'topup' && (state.repeat === 'one' || upcomingCount(state) > REFILL_WHEN_REMAINING || emptyRecommendationKey === seedKey)) {
+    return Promise.resolve()
+  }
+  const job = fillChain.then(() => executeFill(token, mode, seedKey))
+  fillChain = job.then(() => undefined, () => undefined)
+  return job
+}
+
+async function executeFill(token: number, mode: 'append' | 'topup', seedKey: string) {
+  if (token !== fillToken) return
+  const state = usePlayer.getState()
+  const seed = state.queue[state.index]
+  if (!seed || songKey(seed) !== seedKey) return
+  if (mode === 'topup' && (state.repeat === 'one' || upcomingCount(state) > REFILL_WHEN_REMAINING || emptyRecommendationKey === seedKey)) return
+  let tracks: Track[] = []
+  try {
+    tracks = await fetchRecommendations(seed, state.queue, state.index)
+  } catch {
+    return
+  }
+  if (token !== fillToken) return
+  const now = usePlayer.getState()
+  const current = now.queue[now.index]
+  if (!current || songKey(current) !== seedKey) return
+  if (mode === 'topup' && (now.repeat === 'one' || upcomingCount(now) > REFILL_WHEN_REMAINING)) return
+  const added = appendSuggestions(tracks)
+  if (added > 0) emptyRecommendationKey = ''
+  else if (mode === 'topup') emptyRecommendationKey = seedKey
+}
+
+async function continueFromRecommendation(element: HTMLAudioElement) {
+  const token = generation
+  await requestFill('topup')
+  if (token !== generation || audio !== element || !wantPlayback) return
+  const nextIndex = upcomingIndex(usePlayer.getState())
+  if (nextIndex == null) {
+    stopAtEnd(element)
+    return
+  }
+  const source = queuedSource(nextIndex)
+  if (!playNow(nextIndex, true, source)) await load(nextIndex, true, 0, source)
+}
+
+function stopAtEnd(element: HTMLAudioElement) {
+  wantPlayback = false
+  const state = usePlayer.getState()
+  const track = state.queue[state.index]
+  if (track) publishSession(track, false)
+  usePlayer.setState({ currentTime: 0 })
+  savePosition(true)
+  if (element.src) releaseSource(element)
+  usePlayer.setState({ playing: false, waiting: false, currentTime: 0, bufferedRanges: [] })
+}
+
 // rememberPlay: frontend state, API, or UI behavior for this part of Muify.
-async function rememberPlay(track: Track) {
-  if (!navigator.onLine || reportedFor === track.id) return
+async function rememberPlay(track: Track, source: ListenSource = 'queue') {
+  if (!navigator.onLine) return
+  rememberTransition(track, source)
+  listenedSeconds = 0
+  progressClock = performance.now()
+  if (!track.id || reportedFor === track.id) return
   reportedFor = track.id
   try {
     // row: frontend state, API, or UI behavior for this part of Muify.
     const row = await api<{ historyId: string }>(`/api/tracks/${track.id}/play`, { method: 'POST' })
     historyId = row.historyId
     lastSent = 0
-    listenedSeconds = 0
     progressClock = performance.now()
     lastReportClock = performance.now()
     invalidate(['/api/history', '/api/home', '/api/tracks', '/api/me'])
@@ -565,6 +808,7 @@ function prime(url: string) {
 
 // prepareAhead: frontend state, API, or UI behavior for this part of Muify.
 function prepareAhead() {
+  void requestFill('topup')
   if (Date.now() - playbackSettingsAt > 60000) {
     playbackSettingsAt = Date.now()
     void api<typeof playbackSettings>('/api/playback-settings').then(settings => { playbackSettings = settings }).catch(() => undefined)
@@ -584,7 +828,7 @@ function prepareAhead() {
 }
 
 // playNow: frontend state, API, or UI behavior for this part of Muify.
-function playNow(index: number, auto = false) {
+function playNow(index: number, auto = false, source: ListenSource = 'queue') {
   const element = audio
   const track = usePlayer.getState().queue[index]
   if (!element || !track?.streamUrl) return false
@@ -608,7 +852,7 @@ function playNow(index: number, auto = false) {
     usePlayer.setState({ waiting: false, playing: true, pending: null })
     publishSession(usePlayer.getState().queue[index] ?? track, true, true, 0)
     armEndedSoon()
-    void rememberPlay(track)
+    void rememberPlay(track, source)
     prepareAhead()
   }).catch((error: unknown) => {
     if (token !== generation) return
@@ -632,7 +876,8 @@ function skipFailed(fromIndex: number) {
   if (nextIndex == null || nextIndex === fromIndex) return false
   autoSkips += 1
   endedArmed = false
-  if (!playNow(nextIndex, true)) void load(nextIndex, true)
+  const source = queuedSource(nextIndex)
+  if (!playNow(nextIndex, true, source)) void load(nextIndex, true, 0, source)
   return true
 }
 
@@ -665,22 +910,18 @@ function onEnded() {
     })
     return
   }
+  naturalEnd = true
   const nextIndex = upcomingIndex(state)
   if (nextIndex == null) {
-    wantPlayback = false
-    const track = state.queue[state.index]
-    if (track) publishSession(track, false)
-    usePlayer.setState({ currentTime: 0 })
-    savePosition(true)
-    if (element.src) releaseSource(element)
-    usePlayer.setState({ playing: false, waiting: false, currentTime: 0, bufferedRanges: [] })
+    void continueFromRecommendation(element)
     return
   }
-  if (!playNow(nextIndex, true)) void load(nextIndex, true)
+  const source = queuedSource(nextIndex)
+  if (!playNow(nextIndex, true, source)) void load(nextIndex, true, 0, source)
 }
 
 // load: frontend state, API, or UI behavior for this part of Muify.
-async function load(index: number, auto = false, restorePosition = 0) {
+async function load(index: number, auto = false, restorePosition = 0, source: ListenSource = 'queue') {
   const token = ++generation
   const track = usePlayer.getState().queue[index]
   if (!track || !audio) return
@@ -725,7 +966,7 @@ async function load(index: number, auto = false, restorePosition = 0) {
       }
     }
     usePlayer.setState((state) => ({
-      queue: state.queue.map((item, itemIndex) => (itemIndex === index ? ready : item)),
+      queue: state.queue.map((item, itemIndex) => (itemIndex === index ? { ...ready, ...(item.suggested ? { suggested: true } : {}) } : item)),
       pending: null,
     }))
     publishSession(ready, true, true, restorePosition > 0 ? restorePosition : 0)
@@ -736,7 +977,7 @@ async function load(index: number, auto = false, restorePosition = 0) {
     autoSkips = 0
     armEndedSoon()
     publishSession(ready, true, true, audio.currentTime || 0)
-    void rememberPlay(ready)
+    void rememberPlay(ready, source)
     prepareAhead()
   } catch (error) {
     if (token !== generation) return
@@ -764,15 +1005,44 @@ async function load(index: number, auto = false, restorePosition = 0) {
 }
 
 // playSong: frontend state, API, or UI behavior for this part of Muify.
-async function playSong(tracks: Track[] | Track, start = 0) {
-  // queue: frontend state, API, or UI behavior for this part of Muify.
-  const queue = (Array.isArray(tracks) ? tracks : [tracks]).filter((track) => track && (track.id || track.videoId))
-  if (!queue.length) return
+async function jumpWithinQueue(start: number) {
+  const state = usePlayer.getState()
+  if (!state.queue.length) return
+  const index = Math.min(Math.max(start, 0), state.queue.length - 1)
+  const target = state.queue[index]
+  if (!target) return
+  const different = songKey(state.queue[state.index]) !== songKey(target)
+  let playIndex = index
+  if (different) {
+    cancelRecommendations()
+    playIndex = dropSuggestions(index)
+  }
   recoveryReloads = 0
+  const track = usePlayer.getState().queue[playIndex]
+  const playable = Boolean(track?.streamUrl && (track.status === 'ready' || track.streamUrl.startsWith('blob:')))
+  if (playable && playNow(playIndex, false, 'manual')) {
+    if (different) void requestFill('append')
+    return
+  }
+  await load(playIndex, false, 0, 'manual')
+  if (different && songKey(usePlayer.getState().queue[usePlayer.getState().index]) === songKey(track)) {
+    void requestFill('append')
+  }
+}
+
+async function playSong(tracks: Track[] | Track, start = 0) {
+  if (tracks === usePlayer.getState().queue) {
+    await jumpWithinQueue(start)
+    return
+  }
+  const incoming = (Array.isArray(tracks) ? tracks : [tracks]).filter((track) => track && (track.id || track.videoId))
+  if (!incoming.length) return
+  const queue = incoming.map(asManual)
+  recoveryReloads = 0
+  cancelRecommendations()
   const index = Math.min(Math.max(start, 0), queue.length - 1)
   const current = queue[index]
   const state = usePlayer.getState()
-  // order: frontend state, API, or UI behavior for this part of Muify.
   const order = state.shuffle ? shuffled(queue.length, index) : queue.map((_, item) => item)
   usePlayer.setState({
     queue,
@@ -786,9 +1056,15 @@ async function playSong(tracks: Track[] | Track, start = 0) {
     pending: null,
   })
   if (current?.streamUrl && (current.status === 'ready' || current.streamUrl.startsWith('blob:'))) {
-    if (playNow(index)) return
+    if (playNow(index, false, 'manual')) {
+      void requestFill('append')
+      return
+    }
   }
-  await load(index)
+  await load(index, false, 0, 'manual')
+  if (songKey(usePlayer.getState().queue[usePlayer.getState().index]) === songKey(current)) {
+    void requestFill('append')
+  }
 }
 
 // usePlayer: frontend state, API, or UI behavior for this part of Muify.
@@ -962,13 +1238,24 @@ export const usePlayer = create<PlayerState>()(persist((set, get) => ({
     endedArmed = false
     const nextIndex = upcomingIndex(state)
     if (nextIndex == null) {
-      pausePlayback()
-      const track = state.queue[state.index]
-      if (track) publishSession(track, false)
-      set({ playing: false, waiting: false })
+      const token = generation
+      void requestFill('topup').then(() => {
+        if (token !== generation) return
+        const upcoming = upcomingIndex(usePlayer.getState())
+        if (upcoming == null) {
+          pausePlayback()
+          const track = state.queue[state.index]
+          if (track) publishSession(track, false)
+          set({ playing: false, waiting: false })
+          return
+        }
+        const source = queuedSource(upcoming)
+        if (!playNow(upcoming, true, source)) void load(upcoming, true, 0, source)
+      })
       return
     }
-    if (!playNow(nextIndex, true)) void load(nextIndex, true)
+    const source = queuedSource(nextIndex)
+    if (!playNow(nextIndex, true, source)) void load(nextIndex, true, 0, source)
   },
   previous: () => {
     const state = get()
@@ -978,7 +1265,17 @@ export const usePlayer = create<PlayerState>()(persist((set, get) => ({
     }
     const sequence = sequenceOf(state)
     const place = Math.max(0, sequence.indexOf(state.index))
-    void load(sequence[Math.max(0, place - 1)] ?? 0)
+    const target = sequence[Math.max(0, place - 1)] ?? 0
+    const different = songKey(state.queue[target]) !== songKey(state.queue[state.index])
+    let playIndex = target
+    if (different) {
+      cancelRecommendations()
+      playIndex = dropSuggestions(target)
+    }
+    const track = get().queue[playIndex]
+    void load(playIndex, false, 0, 'manual').then(() => {
+      if (different && songKey(get().queue[get().index]) === songKey(track)) void requestFill('append')
+    })
   },
   seek: (seconds) => {
     if (!audio || !Number.isFinite(seconds)) return
@@ -1034,18 +1331,26 @@ export const usePlayer = create<PlayerState>()(persist((set, get) => ({
     if (nextIndex >= queue.length) nextIndex = Math.max(0, queue.length - 1)
     set({ queue, index: nextIndex, order: queue.map((_, item) => item) })
     if (index === state.index) {
-      if (queue.length) void load(nextIndex)
-      else {
+      if (queue.length) {
+        const playIndex = dropSuggestions(nextIndex)
+        const track = get().queue[playIndex]
+        void load(playIndex, false, 0, 'manual').then(() => {
+          if (songKey(get().queue[get().index]) === songKey(track)) void requestFill('append')
+        })
+      } else {
         wantPlayback = false
         generation++
         cancelRecovery()
         if (audio) releaseSource(audio)
         set({ playing: false, waiting: false, pending: null, currentTime: 0, duration: 0, bufferedRanges: [] })
       }
+    } else {
+      void requestFill('topup')
     }
   },
   stopForAccess: () => {
     generation++
+    cancelRecommendations()
     cancelRecovery()
     advancing = false
     wantPlayback = false

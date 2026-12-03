@@ -16,6 +16,7 @@ export type Track = {
   inLibrary?: boolean
   favourite?: boolean
   streamUrl?: string | null
+  suggested?: boolean
 }
 
 export type Job = {

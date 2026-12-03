@@ -179,6 +179,97 @@ class PushSubscription(Base):
     created_at: Mapped[float] = mapped_column(Float, nullable=False)
 
 
+class ListenEvent(Base):
+    """One listening signal: play, skip, completion, like, or a chosen transition."""
+
+    __tablename__ = 'listen_events'
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    track_id: Mapped[str | None] = mapped_column(ForeignKey('tracks.id', ondelete='SET NULL'), nullable=True, index=True)
+    video_id: Mapped[str] = mapped_column(String, nullable=False, default='')
+    event_type: Mapped[str] = mapped_column(String, nullable=False)
+    from_track_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    from_video_id: Mapped[str] = mapped_column(String, nullable=False, default='')
+    source: Mapped[str] = mapped_column(String, nullable=False, default='')
+    position: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    duration: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    created_at: Mapped[float] = mapped_column(Float, nullable=False)
+    __table_args__ = (
+        Index('ix_listen_user_time', 'user_id', 'created_at'),
+        Index('ix_listen_user_video', 'user_id', 'video_id'),
+    )
+
+
+class SongTransition(Base):
+    """First-order play edge: how often `to_video_id` follows `from_video_id` for one listener."""
+
+    __tablename__ = 'song_transitions'
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    from_video_id: Mapped[str] = mapped_column(String, nullable=False)
+    to_video_id: Mapped[str] = mapped_column(String, nullable=False)
+    weight: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    hits: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    updated_at: Mapped[float] = mapped_column(Float, nullable=False)
+    __table_args__ = (
+        UniqueConstraint('user_id', 'from_video_id', 'to_video_id', name='uq_song_transition'),
+        Index('ix_transition_user_from', 'user_id', 'from_video_id'),
+        Index('ix_transition_from_video', 'from_video_id'),
+    )
+
+
+class CatalogSong(Base):
+    """Metadata for a song we have seen, including ones that are not in the library yet."""
+
+    __tablename__ = 'catalog_songs'
+    video_id: Mapped[str] = mapped_column(String, primary_key=True)
+    title: Mapped[str] = mapped_column(String, nullable=False, default='')
+    artist: Mapped[str] = mapped_column(String, nullable=False, default='')
+    album: Mapped[str] = mapped_column(String, nullable=False, default='')
+    artist_id: Mapped[str] = mapped_column(String, nullable=False, default='')
+    album_id: Mapped[str] = mapped_column(String, nullable=False, default='')
+    genre: Mapped[str] = mapped_column(String, nullable=False, default='')
+    duration: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    thumbnail_url: Mapped[str] = mapped_column(String, nullable=False, default='')
+    updated_at: Mapped[float] = mapped_column(Float, nullable=False)
+    __table_args__ = (
+        Index('ix_catalog_artist', 'artist'),
+        Index('ix_catalog_album', 'album'),
+    )
+
+
+class RecommendationCache(Base):
+    """Short-lived ranked lists. The key includes the listener, seed, and queue exclusions."""
+
+    __tablename__ = 'recommendation_cache'
+    cache_key: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    payload: Mapped[str] = mapped_column(Text, nullable=False)
+    fetched_at: Mapped[float] = mapped_column(Float, nullable=False)
+    __table_args__ = (Index('ix_reco_fetched', 'fetched_at'),)
+
+
+class ListenerStat(Base):
+    """Sparse per-listener counters. One row exists only after that song is played, skipped, or finished."""
+
+    __tablename__ = 'listener_stats'
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    video_id: Mapped[str] = mapped_column(String, primary_key=True)
+    plays: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    skips: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    completes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    updated_at: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+
+
+class RecommendationState(Base):
+    """Per-listener flags for one-time imports. Listening edges after that stay incremental."""
+
+    __tablename__ = 'recommendation_state'
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    history_imported: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    updated_at: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+
+
 Index('ix_tracks_title', Track.title)
 Index('ix_tracks_artist', Track.artist)
 Index('ix_library_user_plays', LibraryItem.user_id, LibraryItem.play_count)

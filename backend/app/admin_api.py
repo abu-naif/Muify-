@@ -10,8 +10,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from sqlalchemy import func, or_, select, text
 from .db import get_db
-from .models import (Favourite, Follow, History, Job, LibraryItem, Playlist, PlaylistTrack,
-                     PushSubscription, SearchCache, Session as SessionRow, Track, User, UserSetting)
+from .models import (Favourite, Follow, History, Job, LibraryItem, ListenEvent, ListenerStat, Playlist, PlaylistTrack,
+                     PushSubscription, RecommendationCache, RecommendationState, SearchCache, Session as SessionRow,
+                     SongTransition, Track, User, UserSetting)
 from .admin_models import Alert, AuditEvent, Backup, Invitation, MetricSample, StreamLease, UsageDay
 from .admin_auth import require_admin, superadmin
 from .admin_limits import lock
@@ -294,7 +295,7 @@ def delete_user(user_id: str,confirm: str='',user=Depends(require_admin),db=Depe
     playlists=select(Playlist.id).where(Playlist.user_id==row.id)
     db.query(PlaylistTrack).filter(PlaylistTrack.playlist_id.in_(playlists)).delete(synchronize_session=False)
     db.query(Job).filter(Job.user_id==row.id).update({'user_id':None})
-    for model in (Favourite,Follow,History,LibraryItem,Playlist,PushSubscription,UserSetting,SessionRow,StreamLease,UsageDay):
+    for model in (Favourite,Follow,History,LibraryItem,ListenEvent,ListenerStat,SongTransition,RecommendationCache,RecommendationState,Playlist,PushSubscription,UserSetting,SessionRow,StreamLease,UsageDay):
         db.query(model).filter(model.user_id==row.id).delete(synchronize_session=False)
     audit(db,user.username,'user.delete',row.id,row.username); db.delete(row)
     return {'ok':True}

@@ -338,6 +338,8 @@ export function NowPlaying() {
   const error = usePlayer((state) => state.error)
   const ranges = usePlayer((state) => state.bufferedRanges)
   const queue = usePlayer((state) => state.queue)
+  const index = usePlayer((state) => state.index)
+  const order = usePlayer((state) => state.order)
   const [note, setNote] = useState('')
   const [loved, setLoved] = useState(Boolean(track?.favourite))
   const [saving, setSaving] = useState(false)
@@ -454,17 +456,36 @@ export function NowPlaying() {
           </label>
         )}
       </div>
-      {queue.length > 1 && (
-        <div className="mt-6">
-          <h2 className="mb-2 text-sm uppercase tracking-[0.14em] text-lavender">Up next</h2>
-          {queue.slice(0, 8).map((item, index) => (
-            <button key={`${item.videoId}-${index}`} type="button" className="flex w-full min-h-11 items-center justify-between text-left text-sm" onClick={() => void usePlayer.getState().playTracks(queue, index)}>
-              <span className="truncate">{item.title}</span>
-              <span className="text-mist">{item.artist}</span>
-            </button>
-          ))}
-        </div>
-      )}
+      {(() => {
+        const sequence = shuffle && order.length === queue.length ? order : queue.map((_, item) => item)
+        const place = sequence.indexOf(index)
+        const manual: number[] = []
+        const suggested: number[] = []
+        for (const item of place < 0 ? [] : sequence.slice(place + 1)) {
+          const row = queue[item]
+          if (!row) continue
+          if (row.suggested) {
+            if (suggested.length < 10) suggested.push(item)
+          } else if (manual.length < 10) manual.push(item)
+        }
+        const upcoming = [...manual, ...suggested]
+        if (!upcoming.length) return null
+        return (
+          <div className="mt-6">
+            <h2 className="mb-2 text-sm uppercase tracking-[0.14em] text-lavender">Up next</h2>
+            {upcoming.map((item) => {
+              const track = queue[item]
+              if (!track) return null
+              return (
+                <button key={`${track.videoId}-${item}`} type="button" className="flex w-full min-h-11 items-center justify-between text-left text-sm" onClick={() => void usePlayer.getState().playTracks(usePlayer.getState().queue, item)}>
+                  <span className="truncate">{track.title}</span>
+                  <span className="text-mist">{track.artist}</span>
+                </button>
+              )
+            })}
+          </div>
+        )
+      })()}
         </>
       )}
     </PlayerSheet>

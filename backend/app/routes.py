@@ -648,6 +648,105 @@ def history(user: User = Depends(require_user), db: Session = Depends(get_db)):
     return {'history': events, 'stats': stats_for(db, user.id)}
 
 
+_EVENT_TYPES = {'play', 'skip', 'complete', 'like', 'unlike', 'transition'}
+_EVENT_SOURCES = {'', 'manual', 'auto', 'queue', 'recommendation'}
+
+
+def _exclude_ids(raw: str) -> list[str]:
+    found = []
+    for part in (raw or '').split(','):
+        part = part.strip()
+        if parse_youtube_id(part) == part and part not in found:
+            found.append(part)
+        if len(found) >= 40:
+            break
+    return found
+
+
+def _note_taste(db: Session, user_id: str, track_id: str, liked: bool) -> None:
+    from .recommend import RecommendError, record_event
+    try:
+        record_event(db, user_id, 'like' if liked else 'unlike', track_id=track_id, source='manual')
+    except RecommendError:
+        return
+
+
+@router.get('/recommendations/next')
+def recommendations_next(
+    trackId: str = '',
+    videoId: str = '',
+    limit: int = 8,
+    exclude: str = '',
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    """Next songs for the current track, including ones the listener has not saved."""
+    from .recommend import RecommendError, recommend_next
+    if limit < 1 or limit > 20:
+        raise http_error(400, 'Limit must be between 1 and 20.')
+    if trackId:
+        trackId = _check_id(trackId)
+    try:
+        return recommend_next(
+            db,
+            user.id,
+            track_id=trackId,
+            video_id=videoId,
+            exclude=_exclude_ids(exclude),
+            limit=limit,
+        )
+    except RecommendError as exc:
+        raise http_error(exc.status, str(exc)) from exc
+
+
+@router.post('/listening-events')
+def create_listening_event(payload: dict, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Record a play, skip, completion, like, or a manually chosen song transition."""
+    from .recommend import RecommendError, record_event
+    event_type = str(payload.get('type') or payload.get('eventType') or '').strip().lower()
+    if event_type not in _EVENT_TYPES:
+        raise http_error(400, 'Event type must be play, skip, complete, like, unlike, or transition.')
+    source = str(payload.get('source') or '').strip().lower()
+    if source not in _EVENT_SOURCES:
+        raise http_error(400, 'Event source is not recognized.')
+    track_id = str(payload.get('trackId') or '')
+    from_track = str(payload.get('fromTrackId') or '')
+    if track_id:
+        track_id = _check_id(track_id)
+    if from_track:
+        from_track = _check_id(from_track)
+    try:
+        position = float(payload.get('position') or 0)
+        duration = float(payload.get('duration') or 0)
+    except (TypeError, ValueError):
+        raise http_error(400, 'Position and duration must be numbers.')
+    try:
+        row = record_event(
+            db,
+            user.id,
+            event_type,
+            str(payload.get('videoId') or ''),
+            track_id=track_id or None,
+            from_video_id=str(payload.get('fromVideoId') or ''),
+            from_track_id=from_track or None,
+            source=source,
+            position=position,
+            duration=duration,
+        )
+    except RecommendError as exc:
+        raise http_error(exc.status, str(exc)) from exc
+    return {'ok': True, 'id': row.id}
+
+
+@router.get('/listening-events')
+def listening_events(limit: int = 50, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Recent listening events for the signed-in listener."""
+    from .recommend import list_events
+    if limit < 1 or limit > 100:
+        raise http_error(400, 'Limit must be between 1 and 100.')
+    return {'events': list_events(db, user.id, limit)}
+
+
 @router.get('/favourites')
 def favourites(user: User = Depends(require_user), db: Session = Depends(get_db)):
     """Handle the `favourites` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
@@ -677,6 +776,7 @@ def add_favourite(payload: dict, user: User = Depends(require_user), db: Session
             loved = True
         else:
             loved = True
+    _note_taste(db, user.id, track_id, loved)
     return {'favourite': loved, 'trackId': track_id}
 
 
@@ -687,13 +787,16 @@ def delete_favourite(track_id: str, user: User = Depends(require_user), db: Sess
     row = db.scalar(select(Favourite).where(Favourite.user_id == user.id, Favourite.track_id == track_id))
     if row is not None:
         db.delete(row)
+        _note_taste(db, user.id, track_id, False)
     return {'favourite': False, 'trackId': track_id}
 
 
 @router.post('/favourites/{track_id}')
 def favourite_toggle(track_id: str, user: User = Depends(require_user), db: Session = Depends(get_db)):
     """Handle the `favourite toggle` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
-    loved = toggle_favourite(db, user.id, _check_id(track_id))
+    track_id = _check_id(track_id)
+    loved = toggle_favourite(db, user.id, track_id)
+    _note_taste(db, user.id, track_id, loved)
     return {'favourite': loved, 'trackId': track_id}
 
 

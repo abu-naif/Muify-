@@ -48,6 +48,15 @@ def init_db() -> None:
         connection.execute(text(
             'CREATE INDEX IF NOT EXISTS ix_library_user_plays ON library_items (user_id, play_count)'
         ))
+        connection.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_tracks_artist_id ON tracks(artist_id) WHERE artist_id != ''"
+        ))
+        connection.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_tracks_album ON tracks(album) WHERE album != ''"
+        ))
+        connection.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_tracks_genre ON tracks(genre) WHERE genre != ''"
+        ))
     with session_scope() as db:
         import_legacy_songs(db)
         from .deletion import recover_deletions

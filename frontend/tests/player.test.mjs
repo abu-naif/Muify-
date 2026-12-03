@@ -31,6 +31,18 @@ const bundle = await rolldown({
             : { track: globalThis.nextTrack || globalThis.fresh, jobs: [] }
         }
         if (path.includes('/playback-settings')) return { prefetch_enabled: false, prefetch_bytes: 131072 }
+        if (String(path).startsWith('/api/recommendations/next')) {
+          if (globalThis.recommendationError) throw new Error('recommendations unavailable')
+          const tracks = typeof globalThis.recommendationFactory === 'function'
+            ? globalThis.recommendationFactory(path)
+            : (globalThis.recommendations || [])
+          return { recommendations: tracks.map((track) => ({ track, videoId: track.videoId })) }
+        }
+        if (path === '/api/listening-events') {
+          globalThis.events = globalThis.events || []
+          if (options?.method === 'POST' && options.body) globalThis.events.push(JSON.parse(options.body))
+          return { ok: true, id: 'event' }
+        }
         return { historyId: 'history' }
       }`
     if (id === '\0test:./cache') return 'export function invalidate(){}'
@@ -234,7 +246,8 @@ test('a search click replaces the audible source and a stale request cannot resu
   assert.equal(media.paused, false)
   assert.equal(media.currentTime, 30)
   let release
-  globalThis.apiGate = () => new Promise((resolve) => { release = resolve })
+  const gate = new Promise((resolve) => { release = resolve })
+  globalThis.apiGate = () => gate
   const stale = usePlayer.getState().playTracks([songC], 0)
   await wait(5)
   assert.equal(media.src, '')
@@ -349,5 +362,121 @@ test('the account checkpoint restores paused and saves playback after resuming',
   } finally {
     globalThis.playerUser = undefined
     setPlaybackAccount('')
+  }
+})
+
+function recommended(number) {
+  const videoId = `r${String(number).padStart(10, '0')}`
+  return {
+    id: `rec-${number}`,
+    videoId,
+    title: `Rec ${number}`,
+    artist: 'Radio',
+    album: '',
+    duration: 180,
+    status: 'ready',
+    streamUrl: `/api/stream/rec-${number}?t=1`,
+    artworkUrl: null,
+  }
+}
+
+test('up next fills from the recommendation API and a manual choice keeps queued songs', async () => {
+  const media = new Media()
+  usePlayer.getState().bind(media)
+  let batch = 0
+  globalThis.recommendationError = false
+  globalThis.events = []
+  globalThis.recommendationFactory = () => {
+    const start = batch * 10
+    batch += 1
+    return Array.from({ length: 10 }, (_, index) => recommended(start + index))
+  }
+  const songA = { ...globalThis.fresh, id: 'song-a', videoId: 'aaaaaaaaaaa', title: 'Song A', streamUrl: '/api/stream/song-a?t=1' }
+  const songB = { ...globalThis.fresh, id: 'song-b', videoId: 'bbbbbbbbbbb', title: 'Song B', streamUrl: '/api/stream/song-b?t=1' }
+  try {
+    await usePlayer.getState().playTracks([songA, songB], 0)
+    await wait(30)
+    let queue = usePlayer.getState().queue
+    assert.equal(queue[0].title, 'Song A')
+    assert.equal(queue[1].title, 'Song B')
+    assert.equal(queue.length, 12)
+    assert.equal(usePlayer.getState().index, 0)
+    assert.ok(queue.slice(2).every((track) => track.suggested))
+    assert.equal(media.paused, false)
+    assert.ok(requests.some((path) => path.startsWith('/api/recommendations/next') && path.includes('limit=10')))
+    const firstRecommendation = queue[2].videoId
+
+    await usePlayer.getState().playTracks(usePlayer.getState().queue, 1)
+    await wait(30)
+    queue = usePlayer.getState().queue
+    assert.equal(usePlayer.getState().index, 1)
+    assert.equal(queue[0].title, 'Song A')
+    assert.equal(queue[1].title, 'Song B')
+    assert.equal(queue[0].suggested, undefined)
+    assert.equal(queue[1].suggested, undefined)
+    assert.equal(queue.length, 12)
+    assert.ok(queue.slice(2).every((track) => track.suggested))
+    assert.notEqual(queue[2].videoId, firstRecommendation)
+    assert.ok(media.src.endsWith('/api/stream/song-b?t=1'))
+
+    media._time = media.duration
+    media.dispatchEvent(new Event('ended'))
+    await wait(20)
+    const completion = globalThis.events.find((event) => event.type === 'complete' && event.videoId === songB.videoId)
+    assert.ok(completion)
+    assert.equal(typeof completion.position, 'number')
+    assert.equal(completion.duration, songB.duration)
+
+    globalThis.events = []
+    await usePlayer.getState().playTracks([songA], 0)
+    await wait(10)
+    await usePlayer.getState().playTracks([songB], 0)
+    await wait(20)
+    const skip = globalThis.events.find((event) => event.type === 'skip' && event.videoId === songA.videoId)
+    assert.ok(skip)
+    assert.equal(typeof skip.position, 'number')
+    assert.equal(skip.duration, songA.duration)
+  } finally {
+    globalThis.recommendationFactory = null
+    globalThis.recommendationError = false
+  }
+})
+
+test('the queue refills when three songs remain and a failed request leaves playback alone', async () => {
+  const media = new Media()
+  usePlayer.getState().bind(media)
+  let batch = 0
+  globalThis.recommendationFactory = () => {
+    const start = batch * 10
+    batch += 1
+    return Array.from({ length: 10 }, (_, index) => recommended(start + index))
+  }
+  try {
+    await usePlayer.getState().playTracks([globalThis.fresh], 0)
+    await wait(30)
+    assert.equal(usePlayer.getState().queue.length, 11)
+    assert.equal(usePlayer.getState().index, 0)
+    for (let step = 0; step < 7; step += 1) usePlayer.getState().next()
+    await wait(30)
+    assert.equal(usePlayer.getState().index, 7)
+    assert.equal(usePlayer.getState().queue.length, 21)
+    assert.equal(usePlayer.getState().queue[0].title, 'Song')
+    assert.equal(usePlayer.getState().queue[0].suggested, undefined)
+    assert.ok(media.src.includes('/api/stream/rec-6'))
+    assert.equal(media.paused, false)
+
+    globalThis.recommendationError = true
+    const src = media.src
+    await usePlayer.getState().playTracks([{ ...globalThis.fresh, id: 'kept', videoId: 'ccccccccccc', title: 'Kept', streamUrl: '/api/stream/kept?t=1' }], 0)
+    await wait(30)
+    assert.equal(usePlayer.getState().queue.length, 1)
+    assert.equal(usePlayer.getState().queue[0].title, 'Kept')
+    assert.equal(usePlayer.getState().error, '')
+    assert.equal(media.paused, false)
+    assert.ok(media.src.endsWith('/api/stream/kept?t=1'))
+    assert.notEqual(media.src, src)
+  } finally {
+    globalThis.recommendationFactory = null
+    globalThis.recommendationError = false
   }
 })
