@@ -95,7 +95,8 @@ def _public_message(error: Exception) -> str:
     """Provide the internal `public message` helper. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
     text = str(error).strip().splitlines()
     line = text[-1] if text else 'Could not download that song.'
-    return line[:240]
+    import re
+    return re.sub(r'https?://[^\s<>]+', '[redacted URL]', line)[:240]
 
 
 def _is_rate_limit(error: Exception) -> bool:
@@ -184,7 +185,7 @@ def acquire(video_id: str, directory: Path, on_progress, is_cancelled) -> Acquir
     from .admin_settings import value
     from .admin_ops import dir_size
     with session_scope() as db:
-        limits = {key:value(db,key) for key in ('song_bytes','temporary_bytes','duration_seconds','download_timeout','download_rate')}
+        limits = {key:value(db,key) for key in ('song_bytes','temporary_bytes','duration_seconds','download_timeout','download_rate','reserve_bytes')}
     started = time.monotonic()
     url = watch_url(video_id)
     directory.mkdir(parents=True, exist_ok=True)
@@ -228,7 +229,26 @@ def acquire(video_id: str, directory: Path, on_progress, is_cancelled) -> Acquir
     }
     try:
         with yt_dlp.YoutubeDL(options) as ydl:
-            info = ydl.extract_info(url, download=True) or {}
+            from . import hybrid
+            source = None
+            if hybrid.reusable(directory):
+                source = hybrid.acquire_original({}, directory, limits, hook)
+                info = {}
+            if source is None:
+                supported = hybrid.preferences(directory)
+                if supported:
+                    info = ydl.extract_info(url, download=False) or {}
+                    selected = hybrid.select_format(info, supported, limits)
+                    try:
+                        source = hybrid.acquire_original(selected, directory, limits, hook)
+                    except AcquireError:
+                        hybrid.fail_original(directory.name, 'resource_limit')
+                    if source is None:
+                        ydl.process_info(info)
+                    else:
+                        info = selected
+                else:
+                    info = ydl.extract_info(url, download=True) or {}
     except Cancelled:
         raise
     except Exception as error:
@@ -241,10 +261,11 @@ def acquire(video_id: str, directory: Path, on_progress, is_cancelled) -> Acquir
     if is_cancelled():
         raise Cancelled()
 
-    matches = [path for path in directory.glob(f'{video_id}.*') if path.is_file() and not path.name.endswith('.part')]
-    if not matches:
-        raise AcquireError('yt-dlp finished without an audio file.')
-    source = max(matches, key=lambda path: path.stat().st_size)
+    if source is None:
+        matches = [path for path in directory.glob(f'{video_id}.*') if path.is_file() and not path.name.endswith('.part')]
+        if not matches:
+            raise AcquireError('yt-dlp finished without an audio file.')
+        source = max(matches, key=lambda path: path.stat().st_size)
     if source.stat().st_size <= 0:
         raise AcquireError('Downloaded file was empty.')
 
@@ -271,12 +292,12 @@ def acquire(video_id: str, directory: Path, on_progress, is_cancelled) -> Acquir
         duration = float(info.get('duration') or 0)
     except (TypeError, ValueError):
         duration = 0
-    title = str(info.get('title') or '').strip() or f'YouTube {video_id}'
+    title = str(info.get('title') or '').strip() or (f'YouTube {video_id}' if info else '')
     return AcquireResult(
         path=path,
         mime=mime,
         title=title,
-        artist=artist or 'Unknown artist',
+        artist=artist or ('Unknown artist' if info else ''),
         album=str(album or '').strip(),
         duration=duration,
         thumbnail=thumbnail,

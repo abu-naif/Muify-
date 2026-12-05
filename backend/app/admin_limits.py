@@ -77,7 +77,7 @@ def import_admission(db, user, payload):
     if duration > value(db, 'duration_seconds'):
         raise HTTPException(400, 'Song exceeds maximum duration.')
 
-def stream_admission(db, user, track, request, size):
+def stream_admission(db, user, track, request, size, *, allow_prefetch=True):
     """Implement `stream admission` for operational limits. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
     from .admin_auth import allowed_account
     if not user or not allowed_account(user):
@@ -90,7 +90,7 @@ def stream_admission(db, user, track, request, size):
     db.query(StreamLease).filter(StreamLease.touched_at < cutoff).delete()
     lease_id = user.id+':'+track.id
     lease = db.get(StreamLease, lease_id)
-    prefetch = request.headers.get('x-muify-prefetch') == '1'
+    prefetch = allow_prefetch and request.headers.get('x-muify-prefetch') == '1'
     if not lease:
         if value(db, 'maintenance') or not value(db, 'streams_enabled'):
             raise HTTPException(503, 'New playback sessions are paused.')

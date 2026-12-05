@@ -280,3 +280,31 @@ Index(
     unique=True,
     sqlite_where=text("status IN ('queued', 'downloading', 'processing')"),
 )
+
+
+class OriginalAudio(Base):
+    __tablename__ = 'original_audio'
+
+    job_id: Mapped[str] = mapped_column(String, primary_key=True)
+    id: Mapped[str] = mapped_column(String, unique=True)
+    descriptor: Mapped[str] = mapped_column(Text, default='')
+    digest: Mapped[str] = mapped_column(String, default='')
+    error: Mapped[str] = mapped_column(String, default='')
+    created_at: Mapped[float] = mapped_column(Float)
+
+
+class HybridSession(Base):
+    __tablename__ = 'hybrid_sessions'
+    __table_args__ = (
+        UniqueConstraint('user_id', 'request_id'),
+        Index('ix_hybrid_job_expiry', 'job_id', 'expires_at'),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'))
+    track_id: Mapped[str] = mapped_column(ForeignKey('tracks.id', ondelete='CASCADE'))
+    job_id: Mapped[str | None] = mapped_column(String)
+    request_id: Mapped[str] = mapped_column(String)
+    representations: Mapped[str] = mapped_column(String)
+    expires_at: Mapped[float] = mapped_column(Float, index=True)
+    error: Mapped[str] = mapped_column(String, default='')

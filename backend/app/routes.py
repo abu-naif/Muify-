@@ -1177,3 +1177,275 @@ def save_playback_position(payload: PlaybackCheckpoint, user: User = Depends(req
     ))
     db.commit()
     return {'ok': True}
+
+
+class PlaybackPreparation(BaseModel):
+    requestId: uuid.UUID
+    client: str = Field(max_length=32)
+    hybridVersion: int
+    supportedRepresentations: list[str] = Field(max_length=16)
+
+
+def permanent_playback(track):
+    path = music_path(track.file_name) if track.status == 'ready' and track.file_name else None
+    if path and path.is_file() and path.stat().st_size:
+        return {'status': 'ready', 'streamUrl': f'/api/stream/{track.id}', 'mimeType': _audio_type(track, path)}
+    return {'status': 'failed' if track.status == 'failed' else 'pending', 'streamUrl': None, 'mimeType': None}
+
+
+def playback_status(db, user, session, track):
+    from . import hybrid
+    from .admin_models import StreamLease
+    from .admin_settings import value
+    from .models import OriginalAudio
+
+    permanent = permanent_playback(track)
+    result = dict(state='preparing', trackId=track.id, videoId=track.video_id,
+                  jobId=session.job_id, sessionId=session.id if session.job_id else None,
+                  representation=None, original=None, permanent=permanent, error=None)
+    if session.job_id is None:
+        result['state'] = 'ready' if permanent['status'] == 'ready' else 'failed'
+        if result['state'] == 'failed':
+            result['error'] = hybrid.error('download_failed')
+        return result
+
+    job = db.get(Job, session.job_id)
+    original = db.get(OriginalAudio, session.job_id)
+    code = session.error
+    if original and not code:
+        code = original.error
+        if original.descriptor:
+            descriptor = json.loads(original.descriptor)
+            if f"{descriptor['container']}/{descriptor['codec']}" not in session.representations.split(','):
+                code = 'unsupported_representation'
+            else:
+                lease = db.get(StreamLease, f'{user.id}:{track.id}')
+                can_fetch = (lease and lease.touched_at > time.time() - value(db, 'stream_timeout')
+                             and hybrid.direct_allowed(db, user))
+                try:
+                    descriptor['sourceUrl'] = hybrid.source_url(original.id, descriptor) if can_fetch else None
+                except OSError:
+                    descriptor['sourceUrl'] = None
+                ready = hybrid.ready_file(original, descriptor)
+                if original.digest and not ready:
+                    code = 'original_not_ready'
+                if not descriptor['sourceUrl'] and not ready and not code:
+                    code = 'upstream_expired' if can_fetch else 'hybrid_disabled'
+                result['original'] = {
+                    'status': 'ready' if ready else 'failed' if code else 'pending',
+                    'streamUrl': f'/api/stream/original/{session.id}/{original.id}',
+                    'manifestUrl': f'/api/playback/sessions/{session.id}/manifest',
+                    'etag': f'"sha256-{original.digest}"' if ready else None,
+                }
+                result['representation'] = descriptor
+                if code:
+                    descriptor['sourceUrl'] = None
+                if not code:
+                    result['state'] = 'hybrid'
+                    if job is None or job.status in ('failed', 'cancelled'):
+                        result['permanent'].update(status='failed', streamUrl=None, mimeType=None)
+                        result['error'] = hybrid.error('conversion_failed')
+                    return result
+    if permanent['status'] != 'ready' and (not job or job.status in ('failed', 'cancelled')):
+        result['state'] = 'failed'
+        result['permanent']['status'] = 'failed'
+        code = code or 'download_failed'
+    elif code or permanent['status'] == 'ready' or (job and job.status in ('processing', 'ready')):
+        result['state'] = 'fallback'
+        code = code or 'unsupported_representation'
+    if code:
+        result['error'] = hybrid.error(code)
+    return result
+
+
+def owned_playback(db, user, session_id):
+    from . import hybrid
+    from .models import HybridSession
+    session = db.get(HybridSession, session_id)
+    if not session or session.user_id != user.id or not session.job_id:
+        hybrid.reject(404, 'session_not_found')
+    if session.expires_at <= time.time():
+        hybrid.reject(410, 'session_expired')
+    track = db.get(Track, session.track_id)
+    if not track or (track.hidden and user.role == 'user'):
+        hybrid.reject(404, 'session_not_found')
+    return session, track
+
+
+@router.post('/playback/prepare/{video_id}')
+def prepare_playback(video_id: str, payload: PlaybackPreparation, request: Request,
+                     user: User = Depends(require_user), db: Session = Depends(get_db)):
+    from . import hybrid
+    from .admin_limits import lock, stream_admission
+    from .admin_settings import value
+    from .models import HybridSession
+    from .security import watch_url
+
+    try:
+        watch_url(video_id)
+    except ValueError:
+        raise http_error(400, 'Invalid YouTube video ID.') from None
+    lock(db)
+    request_id = str(payload.requestId)
+    previous = db.scalar(select(HybridSession).where(
+        HybridSession.user_id == user.id, HybridSession.request_id == request_id))
+    if previous:
+        track = db.get(Track, previous.track_id)
+        if not track or (track.hidden and user.role == 'user'):
+            hybrid.reject(404, 'session_not_found')
+        if track.video_id != video_id:
+            hybrid.reject(409, 'request_conflict')
+        if previous.expires_at <= time.time():
+            hybrid.reject(410, 'session_expired')
+        return playback_status(db, user, previous, track)
+
+    # Column-only lookup also finds hidden tracks filtered by the router.
+    entry = db.execute(select(Track.id, Track.hidden).where(Track.video_id == video_id)).first()
+    if entry and entry.hidden and user.role == 'user':
+        hybrid.reject(404, 'session_not_found')
+    track = db.get(Track, entry.id) if entry else None
+    job_id = None
+    code = ''
+    supported = hybrid.KEYS.intersection(payload.supportedRepresentations)
+    if not track or permanent_playback(track)['status'] != 'ready':
+        track, job, _ = enqueue(db, user, {'videoId': video_id})
+        job_id = job.id
+        if job.status == 'queued':
+            job.priority = max(1, job.priority)
+        if payload.client != 'android' or payload.hybridVersion != 1:
+            code = 'unsupported_protocol'
+        elif not value(db, 'hybrid_playback_enabled') or not hybrid.direct_allowed(db, user):
+            code = 'hybrid_disabled'
+        elif not supported:
+            code = 'unsupported_representation'
+    stream_admission(db, user, track, request, 0, allow_prefetch=False)
+    session = HybridSession(
+        id=uuid.uuid4().hex, request_id=request_id, user_id=user.id,
+        track_id=track.id, job_id=job_id, expires_at=time.time() + (hybrid.LEASE if job_id else 86400),
+        representations=','.join(sorted(supported)) if job_id and not code else '', error=code,
+    )
+    db.add(session)
+    db.flush()
+    return playback_status(db, user, session, track)
+
+
+@router.get('/playback/sessions/{session_id}')
+def get_playback_session(session_id: str, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    session, track = owned_playback(db, user, session_id)
+    return playback_status(db, user, session, track)
+
+
+@router.post('/playback/sessions/{session_id}/heartbeat')
+def playback_heartbeat(session_id: str, request: Request, user: User = Depends(require_user),
+                       db: Session = Depends(get_db)):
+    from . import hybrid
+    from .admin_limits import lock, stream_admission
+    from .admin_settings import value
+    now = time.time()
+    session, track = owned_playback(db, user, session_id)
+    interval = min(30, value(db, 'stream_timeout') / 2)
+    if session.expires_at <= now + hybrid.LEASE - interval:
+        lock(db)
+        db.refresh(session)
+        if session.expires_at <= time.time():
+            hybrid.reject(410, 'session_expired')
+        if session.expires_at <= now + hybrid.LEASE - interval:
+            stream_admission(db, user, track, request, 0, allow_prefetch=False)
+            session.expires_at = now + hybrid.LEASE
+    return playback_status(db, user, session, track)
+
+
+@router.delete('/playback/sessions/{session_id}', status_code=204)
+def release_playback(session_id: str, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    from fastapi import Response
+    from . import hybrid
+    from .admin_limits import lock
+    from .models import HybridSession
+
+    lock(db)
+    session = db.get(HybridSession, session_id)
+    if session and session.user_id != user.id:
+        hybrid.reject(404, 'session_not_found')
+    if session and session.job_id:
+        session.expires_at = min(session.expires_at, time.time())
+        db.flush()
+        hybrid.cleanup(db, session.job_id)
+    return Response(status_code=204)
+
+
+def require_original(db, user, session_id, representation_id=None):
+    from . import hybrid
+    from .models import OriginalAudio
+    session, track = owned_playback(db, user, session_id)
+    original = db.get(OriginalAudio, session.job_id)
+    if session.error:
+        hybrid.reject(403, session.error)
+    if original and representation_id and original.id != representation_id:
+        hybrid.reject(404, 'representation_mismatch')
+    if not original or not original.descriptor:
+        hybrid.reject(409, original.error if original and original.error else 'original_not_ready')
+    descriptor = json.loads(original.descriptor)
+    if f"{descriptor['container']}/{descriptor['codec']}" not in session.representations.split(','):
+        hybrid.reject(403, 'unsupported_representation')
+    if not hybrid.ready_file(original, descriptor):
+        hybrid.reject(409, original.error or 'original_not_ready')
+    return track, original, descriptor
+
+
+@router.get('/playback/sessions/{session_id}/manifest')
+def playback_manifest(session_id: str, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    from . import hybrid
+    _, original, _ = require_original(db, user, session_id)
+    try:
+        with hybrid.pin(hybrid.directory(original.id)):
+            return json.loads((hybrid.directory(original.id) / 'manifest.json').read_text())
+    except OSError:
+        hybrid.reject(410, 'session_expired')
+
+
+class OriginalFileResponse(FileResponse):
+    async def __call__(self, scope, receive, send):
+        from . import hybrid
+        from pathlib import Path
+        with_pinned_file = hybrid.pin(Path(self.path).parent)
+        try:
+            with_pinned_file.__enter__()
+        except OSError:
+            await JSONResponse({'detail': hybrid.error('session_expired')}, status_code=410,
+                               headers={'Cache-Control': 'private, no-store'})(scope, receive, send)
+            return
+        try:
+            if not Path(self.path).is_file():
+                await JSONResponse({'detail': hybrid.error('original_not_ready')}, status_code=409,
+                                   headers={'Cache-Control': 'private, no-store'})(scope, receive, send)
+                return
+            await super().__call__(scope, receive, send)
+        finally:
+            with_pinned_file.__exit__(None, None, None)
+
+
+@router.api_route('/stream/original/{session_id}/{representation_id}', methods=['GET', 'HEAD'])
+def stream_original(session_id: str, representation_id: str, request: Request,
+                    user: User = Depends(require_user), db: Session = Depends(get_db)):
+    from . import hybrid
+    from .admin_limits import stream_admission
+    from .admin_settings import value
+
+    track, original, descriptor = require_original(db, user, session_id, representation_id)
+    if request.headers.get('x-muify-offline') == '1' and not value(db, 'offline_enabled'):
+        hybrid.reject(403, 'offline_disabled')
+    path = hybrid.audio_path(original.id, descriptor)
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        hybrid.reject(409, 'original_not_ready')
+    if stat.st_size != descriptor['contentLength']:
+        hybrid.reject(409, 'representation_mismatch')
+    stream_admission(db, user, track, request, stat.st_size, allow_prefetch=False)
+    request.state.stream_user = user.id
+    request.state.stream_rates = (value(db, 'aggregate_stream_mbps') * 125000,
+                                  value(db, 'user_stream_kbps') * 125)
+    db.commit()
+    return OriginalFileResponse(path, stat_result=stat, media_type=descriptor['mimeType'],
+                                headers={'ETag': f'"sha256-{original.digest}"',
+                                         'Cache-Control': 'private, no-store'})

@@ -9,6 +9,7 @@ import threading
 import time
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from .config import get_settings
 from .db import get_engine, session_scope
@@ -211,7 +212,10 @@ def _run(job_id: str) -> str:
         settings.music_dir.mkdir(parents=True, exist_ok=True)
         temporary = settings.music_dir / f'.{final_name}.part'
         target = settings.music_dir / final_name
-        shutil.move(str(result.path), temporary)
+        if result.path.stat().st_nlink > 1:
+            shutil.copyfile(result.path, temporary)
+        else:
+            shutil.move(str(result.path), temporary)
         temporary.replace(target)
         art_name = save_thumbnail(track_id, result.thumbnail) if result.thumbnail else ''
         with session_scope() as db:
@@ -266,6 +270,12 @@ def _run(job_id: str) -> str:
         return 'fail'
     finally:
         shutil.rmtree(work, ignore_errors=True)
+        from .hybrid import cleanup
+        try:
+            with session_scope() as db:
+                cleanup(db, job_id)
+        except (OSError, SQLAlchemyError):
+            log.warning('Original cleanup deferred for job %s', job_id)
         if settings.music_dir.exists():
             for leftover in settings.music_dir.glob(f'.{track_id}.*'):
                 if leftover.name.endswith('.part'):

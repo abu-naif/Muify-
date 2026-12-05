@@ -334,11 +334,15 @@ def enqueue(db: Session, user: User, payload: dict) -> tuple[Track, Job | None, 
         _fill_track_meta(track, payload)
     add_to_library(db, user.id, track)
 
-    if track.status == 'ready' and track.file_name and music_path(track.file_name).is_file():
+    def has_audio():
+        path = music_path(track.file_name) if track.file_name else None
+        return path and path.is_file() and path.stat().st_size > 0
+
+    if track.status == 'ready' and has_audio():
         job = db.scalar(select(Job).where(Job.video_id == video_id))
         return track, job, False
 
-    if track.file_name and not music_path(track.file_name).is_file():
+    if track.file_name and not has_audio():
         track.status = 'missing'
         track.file_name = ''
 

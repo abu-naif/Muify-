@@ -188,10 +188,12 @@ def queue_backup(db, actor):
 def cleanup_temporary(db):
     """Implement `cleanup temporary` for administrative maintenance. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
     from .models import Job
+    from .hybrid import cleanup
+    cleanup(db)
     active = set(db.scalars(select(Job.id).where(Job.status.in_(('queued','downloading','processing')))))
     removed = 0
     for path in get_settings().temp_dir.iterdir():
-        if path.is_symlink() or path.name in active or path.stat().st_mtime > time.time()-86400:
+        if path.is_symlink() or path.name.startswith('original-') or path.name in active or path.stat().st_mtime > time.time()-86400:
             continue
         if path.is_dir():
             shutil.rmtree(path)
@@ -231,6 +233,9 @@ def monitor_loop(stop):
                     db.query(RateBucket).filter(RateBucket.start < time.time()-86400).delete()
                     if value(db, 'cleanup_enabled'):
                         cleanup_temporary(db)
+                    else:
+                        from .hybrid import cleanup
+                        cleanup(db)
                     last = db.scalar(select(Backup).order_by(Backup.created_at.desc()).limit(1))
                     if value(db, 'backup_enabled') and (not last or last.created_at < time.time()-86400):
                         queue_backup(db, 'scheduler')
