@@ -305,7 +305,7 @@ def add_to_library(db: Session, user_id: str, track: Track) -> LibraryItem:
     return item
 
 
-def enqueue(db: Session, user: User, payload: dict) -> tuple[Track, Job | None, bool]:
+def enqueue(db: Session, user: User, payload: dict, *, timing_request=None) -> tuple[Track, Job | None, bool]:
     """Create one job per video. Returns track, job, and whether a new job was created."""
     from .admin_limits import lock
     lock(db)
@@ -353,6 +353,9 @@ def enqueue(db: Session, user: User, payload: dict) -> tuple[Track, Job | None, 
         return track, job, False
 
     from .admin_limits import import_admission
+    from .playback_timing import request_mark
+    if timing_request is not None:
+        request_mark(timing_request, "import_quota_started")
     import_admission(db, user, payload)
     pending = int(db.scalar(
         select(func.count()).select_from(Job).where(Job.user_id == user.id, Job.status.in_(ACTIVE))
@@ -366,6 +369,8 @@ def enqueue(db: Session, user: User, payload: dict) -> tuple[Track, Job | None, 
         if track.status != 'ready':
             enforce_cap(db, room_for=1)
 
+    if timing_request is not None:
+        request_mark(timing_request, "import_quota_completed")
     now = time.time()
     if job is None:
         job = Job(
@@ -410,6 +415,7 @@ def enqueue(db: Session, user: User, payload: dict) -> tuple[Track, Job | None, 
     from .admin_settings import audit
     audit(db, user.username, 'song.import', track.id)
     db.flush()
+    db.info["download_job_queued"] = True
     return track, job, created
 
 

@@ -7,16 +7,17 @@ import json
 import logging
 import time
 import uuid
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .config import get_settings
-from .db import get_db
+from .db import commit_session, get_db
 from .library import (
     ACTIVE,
     add_listen_time,
@@ -48,6 +49,7 @@ from .library import (
     user_context,
 )
 from .models import Favourite, Follow, History, Job, LibraryItem, PlaybackPosition, Playlist, PlaylistTrack, PushSubscription, Track, User
+from .playback_timing import request_mark
 from .updates import frontend_revision, vapid_public_key
 from .search import cached_external, search_local, song_from_link
 from .security import (
@@ -71,7 +73,9 @@ def visible_tracks(request: Request, db: Session = Depends(get_db)):
         """Handle the `criteria` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
         if state.is_select:
             state.statement = state.statement.options(with_loader_criteria(Track, Track.hidden == 0))
+    request_mark(request, "visibility_auth_started")
     actor = load_user(request, db)
+    request_mark(request, "visibility_auth_completed")
     if actor and actor.role in ('admin', 'superadmin'):
         yield
         return
@@ -86,13 +90,17 @@ def subscription_access(request: Request, db: Session = Depends(get_db)):
     public = {'/api/signup','/api/login','/api/logout','/api/me','/api/health','/api/version','/api/updates','/api/push/key','/api/push/subscribe'}
     if request.url.path in public:
         return
+    request_mark(request, "subscription_auth_started")
     user = load_user(request,db)
+    request_mark(request, "subscription_auth_completed")
     if user is None and request.url.path.startswith(('/api/stream/','/api/artwork/')):
         user_id = verify_audio_token(request.url.path.rsplit('/',1)[-1],request.query_params.get('t',''))
         user = db.get(User,user_id) if user_id else None
     if user is None: raise http_error(401,'Sign in to use Muify.')
     from .subscriptions import require_access
+    request_mark(request, "membership_started")
     require_access(db,user)
+    request_mark(request, "membership_completed")
 
 router = APIRouter(prefix='/api', dependencies=[Depends(subscription_access),Depends(visible_tracks)])
 ID_RE_LENGTH = 32
@@ -121,9 +129,11 @@ def load_user(request: Request, db: Session) -> User | None:
 
 def require_user(request: Request, db: Session = Depends(get_db)) -> User:
     """Handle the `require user` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    request_mark(request, 'endpoint_auth_started')
     user = load_user(request, db)
     if user is None:
         raise http_error(401, 'Sign in to use your library.')
+    request_mark(request, 'authentication_completed')
     return user
 
 
@@ -861,6 +871,7 @@ def retry_download(job_id: str, user: User = Depends(require_user), db: Session 
     if free_or_raise():
         pass
     job.status = 'queued'
+    db.info['download_job_queued'] = True
     job.progress = 0
     job.error = ''
     job.attempts = 0
@@ -1184,6 +1195,15 @@ class PlaybackPreparation(BaseModel):
     client: str = Field(max_length=32)
     hybridVersion: int
     supportedRepresentations: list[str] = Field(max_length=16)
+    nativeExtractionSupported: bool = False
+
+    @model_validator(mode='before')
+    @classmethod
+    def validate_v2_fields(cls, data):
+        if isinstance(data, dict) and data.get('hybridVersion') in (2, '2'):
+            if set(data).difference(cls.model_fields):
+                raise ValueError('Unexpected playback preparation field.')
+        return data
 
 
 def permanent_playback(track):
@@ -1193,13 +1213,17 @@ def permanent_playback(track):
     return {'status': 'failed' if track.status == 'failed' else 'pending', 'streamUrl': None, 'mimeType': None}
 
 
-def playback_status(db, user, session, track):
+def playback_status(db, user, session, track, *, timing_request=None):
     from . import hybrid
     from .admin_models import StreamLease
     from .admin_settings import value
     from .models import OriginalAudio
 
+    if timing_request is not None:
+        request_mark(timing_request, "status_file_check_started")
     permanent = permanent_playback(track)
+    if timing_request is not None:
+        request_mark(timing_request, "status_file_check_completed")
     result = dict(state='preparing', trackId=track.id, videoId=track.video_id,
                   jobId=session.job_id, sessionId=session.id if session.job_id else None,
                   representation=None, original=None, permanent=permanent, error=None)
@@ -1216,6 +1240,9 @@ def playback_status(db, user, session, track):
         code = original.error
         if original.descriptor:
             descriptor = json.loads(original.descriptor)
+            characteristics = descriptor.pop('_audioCharacteristics', None)
+            if session.native_extraction:
+                descriptor['audioCharacteristics'] = characteristics
             if f"{descriptor['container']}/{descriptor['codec']}" not in session.representations.split(','):
                 code = 'unsupported_representation'
             else:
@@ -1272,6 +1299,78 @@ def owned_playback(db, user, session_id):
     return session, track
 
 
+def timed_playback_status(request, db, user, session, track):
+    trace = getattr(request.state, 'playback_timing', None)
+    if trace is None:
+        return playback_status(db, user, session, track)
+    trace.update(job_id=session.job_id, session_id=session.id)
+    request_mark(request, 'status_build_started')
+    result = playback_status(db, user, session, track, timing_request=request)
+    trace.update(state=result['state'], permanent=result['permanent']['status'],
+                 original=result['original']['status'] if result['original'] else None,
+                 upstream=bool(result['representation'] and result['representation']['sourceUrl']))
+    request_mark(request, 'status_build_completed')
+    return result
+
+
+def native_permission(db, user, payload, result, session):
+    from . import hybrid
+    from .admin_models import StreamLease
+    from .admin_settings import value
+
+    permission = dict(allowed=False, preferredContainer=None, preferredCodec=None,
+                      preferredFormatId=None, expiresAt=None, reason=None)
+    if payload.client != 'android':
+        reason = 'unsupported_client'
+    elif result['permanent']['status'] == 'ready':
+        reason = 'permanent_ready'
+    elif not payload.nativeExtractionSupported:
+        reason = 'client_not_opted_in'
+    elif not value(db, 'native_extraction_enabled'):
+        reason = 'native_extraction_disabled'
+    elif not value(db, 'hybrid_playback_enabled'):
+        reason = 'hybrid_disabled'
+    elif not hybrid.direct_allowed(db, user):
+        reason = 'byte_quota_policy'
+    elif value(db, 'maintenance') or not value(db, 'streams_enabled'):
+        reason = 'playback_paused'
+    elif not hybrid.KEYS.intersection(payload.supportedRepresentations):
+        reason = 'unsupported_representation'
+    elif not session or not session.native_extraction:
+        reason = 'session_not_opted_in'
+    elif result['state'] not in ('preparing', 'hybrid'):
+        reason = 'hybrid_unavailable'
+    else:
+        supported = set(session.representations.split(',')).intersection(payload.supportedRepresentations)
+        if not supported:
+            return dict(permission, reason='unsupported_representation')
+        lease = db.get(StreamLease, f'{user.id}:{session.track_id}')
+        now = time.time()
+        if lease:
+            expires = min(session.expires_at, lease.touched_at + value(db, 'stream_timeout'))
+            if expires > now:
+                aac = 'm4a/aac' in supported
+                return dict(allowed=True, preferredContainer='m4a' if aac else 'webm',
+                            preferredCodec='aac' if aac else 'opus',
+                            preferredFormatId='140' if aac else None,
+                            expiresAt=datetime.fromtimestamp(expires, timezone.utc).isoformat(), reason=None)
+        reason = 'stream_lease_unavailable'
+    return dict(permission, reason=reason)
+
+
+def prepare_response(db, user, payload, request, result, session=None):
+    if payload.hybridVersion == 2:
+        permission = native_permission(db, user, payload, result, session)
+        result['nativeExtraction'] = permission
+        # A native client can act on the grant as soon as the response arrives.
+        commit_session(db)
+        trace = getattr(request.state, 'playback_timing', None)
+        if trace is not None:
+            trace.update(native_allowed=permission['allowed'], native_reason=permission['reason'])
+            request_mark(request, 'native_permission_completed')
+    return result
+
+
 @router.post('/playback/prepare/{video_id}')
 def prepare_playback(video_id: str, payload: PlaybackPreparation, request: Request,
                      user: User = Depends(require_user), db: Session = Depends(get_db)):
@@ -1285,54 +1384,78 @@ def prepare_playback(video_id: str, payload: PlaybackPreparation, request: Reque
         watch_url(video_id)
     except ValueError:
         raise http_error(400, 'Invalid YouTube video ID.') from None
+    request_mark(request, "writer_lock_started")
     lock(db)
+    request_mark(request, "writer_lock_completed")
     request_id = str(payload.requestId)
+    request_mark(request, "track_lookup_started")
     previous = db.scalar(select(HybridSession).where(
         HybridSession.user_id == user.id, HybridSession.request_id == request_id))
     if previous:
         track = db.get(Track, previous.track_id)
+        request_mark(request, "track_lookup_completed")
         if not track or (track.hidden and user.role == 'user'):
             hybrid.reject(404, 'session_not_found')
         if track.video_id != video_id:
             hybrid.reject(409, 'request_conflict')
         if previous.expires_at <= time.time():
             hybrid.reject(410, 'session_expired')
-        return playback_status(db, user, previous, track)
+        result = timed_playback_status(request, db, user, previous, track)
+        return prepare_response(db, user, payload, request, result, previous)
 
     # Column-only lookup also finds hidden tracks filtered by the router.
     entry = db.execute(select(Track.id, Track.hidden).where(Track.video_id == video_id)).first()
     if entry and entry.hidden and user.role == 'user':
         hybrid.reject(404, 'session_not_found')
     track = db.get(Track, entry.id) if entry else None
+    request_mark(request, "track_lookup_completed")
     job_id = None
     code = ''
     supported = hybrid.KEYS.intersection(payload.supportedRepresentations)
-    if not track or permanent_playback(track)['status'] != 'ready':
-        track, job, _ = enqueue(db, user, {'videoId': video_id})
+    request_mark(request, 'file_check_started')
+    permanent = permanent_playback(track) if track else None
+    request_mark(request, 'file_check_completed', ready=bool(permanent and permanent['status'] == 'ready'))
+    if not permanent or permanent['status'] != 'ready':
+        request_mark(request, 'enqueue_started')
+        track, job, created = enqueue(db, user, {'videoId': video_id}, timing_request=request)
         job_id = job.id
+        request_mark(request, "enqueue_completed", job_id=job_id, created=created)
         if job.status == 'queued':
             job.priority = max(1, job.priority)
-        if payload.client != 'android' or payload.hybridVersion != 1:
+        if payload.client != 'android' or payload.hybridVersion not in (1, 2):
             code = 'unsupported_protocol'
         elif not value(db, 'hybrid_playback_enabled') or not hybrid.direct_allowed(db, user):
             code = 'hybrid_disabled'
         elif not supported:
             code = 'unsupported_representation'
+    request_mark(request, "stream_quota_started")
     stream_admission(db, user, track, request, 0, allow_prefetch=False)
+    request_mark(request, "stream_quota_completed")
+    if not job_id and payload.hybridVersion == 2:
+        result = dict(state='ready', trackId=track.id, videoId=track.video_id, jobId=None,
+                      sessionId=None, representation=None, original=None, permanent=permanent, error=None)
+        return prepare_response(db, user, payload, request, result)
     session = HybridSession(
         id=uuid.uuid4().hex, request_id=request_id, user_id=user.id,
         track_id=track.id, job_id=job_id, expires_at=time.time() + (hybrid.LEASE if job_id else 86400),
         representations=','.join(sorted(supported)) if job_id and not code else '', error=code,
+        native_extraction=bool(job_id and not code and payload.client == 'android'
+                               and payload.hybridVersion == 2 and payload.nativeExtractionSupported),
     )
     db.add(session)
     db.flush()
-    return playback_status(db, user, session, track)
+    if job_id and getattr(request.state, "playback_timing", None) is not None:
+        db.info["playback_enqueue_job"] = job_id
+    result = timed_playback_status(request, db, user, session, track)
+    return prepare_response(db, user, payload, request, result, session)
 
 
 @router.get('/playback/sessions/{session_id}')
-def get_playback_session(session_id: str, user: User = Depends(require_user), db: Session = Depends(get_db)):
+def get_playback_session(session_id: str, request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    request_mark(request, "session_lookup_started")
     session, track = owned_playback(db, user, session_id)
-    return playback_status(db, user, session, track)
+    request_mark(request, "session_lookup_completed")
+    return timed_playback_status(request, db, user, session, track)
 
 
 @router.post('/playback/sessions/{session_id}/heartbeat')

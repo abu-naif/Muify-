@@ -12,10 +12,12 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from .config import get_settings
-from .db import get_engine, session_scope
+from .db import download_jobs_changed, get_engine, session_scope
 from .models import Job, Track
 from .security import safe_file_name
 from .youtube import AcquireError, Cancelled, RateLimited, acquire, save_thumbnail
+
+from .playback_timing import mark, span
 
 log = logging.getLogger('muify.worker')
 
@@ -95,6 +97,7 @@ def claim_job() -> str | None:
         conn.exec_driver_sql('COMMIT')
         if updated.rowcount != 1:
             return None
+        mark("worker_claimed", job_id=str(row[0]))
         return str(row[0])
 
 
@@ -156,6 +159,7 @@ def _rate_limit(job_id: str, message: str) -> str:
 
 def _run(job_id: str) -> str:
     """Provide the internal `run` helper. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    mark("worker_task_started", job_id=job_id)
     with session_scope() as db:
         job = db.get(Job, job_id)
         if job is None or job.status == 'cancelled':
@@ -217,7 +221,8 @@ def _run(job_id: str) -> str:
         else:
             shutil.move(str(result.path), temporary)
         temporary.replace(target)
-        art_name = save_thumbnail(track_id, result.thumbnail) if result.thumbnail else ''
+        with span("artwork", job_id=job_id):
+            art_name = save_thumbnail(track_id, result.thumbnail) if result.thumbnail else ''
         with session_scope() as db:
             job = db.get(Job, job_id)
             track = db.get(Track, track_id)
@@ -251,6 +256,7 @@ def _run(job_id: str) -> str:
             job.album = track.album
             job.finished_at = time.time()
             job.heartbeat_at = time.time()
+        mark('permanent_processing_completed', job_id=job_id)
         log.info('stored %s as %s', video_id, final_name)
         return 'ok'
     except Cancelled:
@@ -327,6 +333,8 @@ def worker_loop(stop: threading.Event) -> None:
             stop.wait(get_settings().rate_backoff_seconds if outcome == 'rate' else get_settings().job_delay_seconds)
 
         while not stop.is_set():
+            # Clear before checking SQLite so commits racing the claim wake the next pass.
+            download_jobs_changed.clear()
             try:
                 if time.monotonic()-last_heartbeat >= 5:
                     heartbeat()
@@ -345,6 +353,8 @@ def worker_loop(stop: threading.Event) -> None:
                     job_id = claim_job()
                     if job_id:
                         futures.add(pool.submit(run_claimed, job_id))
+                        failures = 0
+                        continue
                 failures = 0
             except Exception:
                 # A temporary SQLite lock must not kill the only queue consumer.
@@ -356,7 +366,7 @@ def worker_loop(stop: threading.Event) -> None:
                     log.warning('worker heartbeat could not be saved during database contention')
                 stop.wait(min(30, 2 ** min(failures-1, 5)))
                 continue
-            stop.wait(1)
+            download_jobs_changed.wait(1)
     try:
         heartbeat('stopped')
     except Exception:

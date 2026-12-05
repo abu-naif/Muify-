@@ -24,6 +24,7 @@ from .migrate import import_legacy_songs
 from .models import Base
 from . import admin_models, subscription_models
 from .admin_migrate import migrate
+from .playback_timing import PlaybackTimingMiddleware, request_mark
 from .routes import router
 from .updates import watch_updates
 from .worker import worker_loop
@@ -157,7 +158,9 @@ def create_app() -> FastAPI:
                 # SQLite may wait for a writer. Never block the ASGI event loop:
                 # request teardown needs that loop to commit/release other writers.
                 try:
+                    request_mark(request, "api_rate_started")
                     permitted = await run_in_threadpool(api_rate_allowed, client_key(request))
+                    request_mark(request, "api_rate_completed")
                 except OperationalError as exc:
                     return await database_error(request, exc)
                 if not permitted:
@@ -177,6 +180,8 @@ def create_app() -> FastAPI:
     from .bandwidth import BandwidthMiddleware
     app.add_middleware(BandwidthMiddleware)
     app.add_middleware(MetadataGZipMiddleware, minimum_size=800, compresslevel=5)
+
+    app.add_middleware(PlaybackTimingMiddleware)
 
     dist = _frontend_dir()
     assets = dist / 'assets'

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+import logging
+import os
 
 
 def main():
@@ -13,6 +15,10 @@ def main():
     parser.add_argument('--no-browser', action='store_true')
     args = parser.parse_args()
     del args.origin, args.no_browser
+    if os.environ.get("MUIFY_PLAYBACK_TIMING") == "1":
+        logging.basicConfig(level=logging.WARNING)
+        logging.getLogger("muify.playback_timing").setLevel(logging.INFO)
+
     import uvicorn
     from backend.app.main import app
 

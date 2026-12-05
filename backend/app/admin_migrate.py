@@ -6,6 +6,7 @@ from sqlalchemy import inspect, text
 from .config import get_settings
 
 COLUMNS = {
+ 'hybrid_sessions': {'native_extraction': 'BOOLEAN NOT NULL DEFAULT 0'},
  'subscription_events': {'actor_name': "TEXT NOT NULL DEFAULT 'system'"},
  'admin_alerts': {'user_id': 'TEXT REFERENCES users(id) ON DELETE CASCADE', 'request_id': 'TEXT REFERENCES subscription_requests(id) ON DELETE CASCADE'},
  'users': {'email': "TEXT NOT NULL DEFAULT ''", 'avatar_url': "TEXT NOT NULL DEFAULT ''", 'totp_secret': "TEXT NOT NULL DEFAULT ''", 'totp_pending': "TEXT NOT NULL DEFAULT ''",

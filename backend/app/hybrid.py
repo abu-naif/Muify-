@@ -1,9 +1,10 @@
 """Immutable originals owned by the download queue and leased to Android."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import fcntl
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -11,7 +12,7 @@ import time
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
-from http.client import HTTPException as UpstreamHTTPError, HTTPSConnection
+from http.client import HTTPException as UpstreamHTTPError, HTTPSConnection, IncompleteRead
 from fastapi import HTTPException
 from sqlalchemy import delete, select
 
@@ -27,6 +28,9 @@ LEASE = 120
 RECOVERY = 3600
 KEYS = {'m4a/aac', 'webm/opus'}
 ACTIVE = ('queued', 'downloading', 'processing')
+from .playback_timing import mark, span
+
+log = logging.getLogger('muify.hybrid')
 
 
 class Unavailable(Exception):
@@ -45,9 +49,9 @@ def reject(status, code):
 
 
 def direct_allowed(db, user):
-    return (not value(db, 'aggregate_stream_mbps')
-            and not any(quota(db, user, key) for key in
-                        ('user_stream_kbps', 'daily_stream_bytes', 'monthly_stream_bytes')))
+    # Server egress rate limits apply at /api/stream/, including original audio.
+    # Accounts with byte quotas still require server-metered delivery.
+    return not any(quota(db, user, key) for key in ('daily_stream_bytes', 'monthly_stream_bytes'))
 
 
 def directory(rep_id):
@@ -76,31 +80,53 @@ def eligible(row, now):
 def preferences(work):
     with session_scope() as db:
         if not value(db, 'hybrid_playback_enabled') or db.get(OriginalAudio, work.name):
-            return set()
+            return set(), False
         sessions = db.scalars(select(HybridSession).where(
             HybridSession.job_id == work.name, HybridSession.expires_at > time.time()))
-        candidates = [
-            set(row.representations.split(',')) for row in sessions
+        eligible_sessions = [
+            row for row in sessions
             if eligible(row, time.time()) and direct_allowed(db, db.get(User, row.user_id))
         ]
-        if not candidates:
-            return set()
-        return set.intersection(*candidates) or set.union(*candidates)
+        if not eligible_sessions:
+            return set(), False
+        supported = [set(row.representations.split(',')) for row in eligible_sessions]
+        prefer_140 = value(db, 'native_extraction_enabled') and all(
+            row.native_extraction for row in eligible_sessions
+        )
+        return set.intersection(*supported) or set.union(*supported), prefer_140
 
 
-def select_format(info, supported, limits):
+def candidates(info, supported, limits, *, prefer_140=False):
+    if any(key.lower() in {'cookie', 'authorization', 'proxy-authorization'}
+           for key in (info.get('http_headers') or {})):
+        return
+    seen = set()
+    formats = (*reversed(info.get('formats') or []), {})
     for key in ('m4a/aac', 'webm/opus'):
         if key not in supported:
             continue
-        for fmt in reversed(info.get('formats') or []):
+        count = 0
+        ordered = formats
+        if prefer_140 and key == 'm4a/aac':
+            ordered = sorted(formats, key=lambda fmt: str((fmt or info).get('format_id')) != '140')
+        for fmt in ordered:
             selected = {**info, **fmt}
+            # Do not inherit the default format's transport fields on alternatives.
+            for field in ('fragments', 'filesize', 'asr', 'audio_channels'):
+                if fmt and field not in fmt:
+                    selected.pop(field, None)
             try:
                 descriptor = resolve(selected, limits)
             except (Unavailable, ValueError):
                 continue
-            if key == f"{descriptor['container']}/{descriptor['codec']}":
-                return selected
-    return info
+            url = descriptor['sourceUrl']
+            if key != f"{descriptor['container']}/{descriptor['codec']}" or url in seen:
+                continue
+            seen.add(url)
+            yield selected, descriptor
+            count += 1
+            if count == 2:
+                break
 
 
 def resolve(info, limits):
@@ -139,13 +165,60 @@ def resolve(info, limits):
         'codec': codec, 'mimeType': 'audio/mp4' if container == 'm4a' else 'audio/webm',
         'durationMs': round(duration * 1000), 'sourceUrl': url, 'sourceHeaders': {},
         'expiresAt': expires_at, 'upstreamValidator': None, 'blockSize': BLOCK_SIZE,
+        '_audioCharacteristics': {
+            'codecIdentifier': info['acodec'],
+            'sampleRateHz': info.get('asr'),
+            'channels': info.get('audio_channels'),
+        },
     }
 
 
-def validate_range(response, expected):
-    if (response.status != 206 or response.headers.get('content-range') != expected
-            or response.headers.get('content-encoding', 'identity').lower() != 'identity'):
-        raise Unavailable('invalid_range_response')
+def range_failure(response, descriptor, requested, expected_length, reason,
+                  body_length=None, code='invalid_range_response'):
+    # Whitelist the syntax of logged values. Malformed headers can contain URLs
+    # or other secrets, so report their presence without emitting their contents.
+    def safe(raw, pattern):
+        if raw is None:
+            return None
+        return raw if re.fullmatch(pattern, raw) else '<malformed>'
+
+    log.warning('hybrid_upstream_range %s', json.dumps({
+        'formatId': safe(descriptor['formatId'], r'[A-Za-z0-9_.-]{1,64}'),
+        'container': descriptor['container'], 'codec': descriptor['codec'],
+        'expectedContentLength': expected_length, 'requestedRange': requested,
+        'httpStatus': response.status,
+        'contentRange': safe(response.headers.get('content-range'), r'[A-Za-z]{1,16} [0-9 */-]{1,64}'),
+        'contentLength': safe(response.headers.get('content-length'), r'[0-9]{1,20}'),
+        'bodyLength': body_length, 'reason': reason, 'code': code,
+    }, separators=(',', ':')))
+    raise Unavailable(code)
+
+
+def validate_range(response, descriptor, requested, start, end, length=None):
+    def fail(reason):
+        range_failure(response, descriptor, requested, length, reason)
+
+    if response.status != 206:
+        fail('redirect' if 300 <= response.status < 400 else 'unexpected_status')
+    if response.headers.get('content-encoding', 'identity').lower() != 'identity':
+        fail('non_identity_encoding')
+    content_range = response.headers.get('content-range')
+    if content_range is None:
+        fail('missing_content_range')
+    match = re.fullmatch(r'bytes ([0-9]{1,12})-([0-9]{1,12})/([1-9][0-9]{0,11})', content_range)
+    if not match:
+        fail('invalid_content_range')
+    actual_start, actual_end, total = map(int, match.groups())
+    if (actual_start, actual_end) != (start, end) or end >= total:
+        fail('incorrect_offsets')
+    if length is not None and total != length:
+        range_failure(response, descriptor, requested, length, 'total_length_mismatch',
+                      code='representation_mismatch')
+    content_length = response.headers.get('content-length')
+    if content_length != str(end - start + 1):
+        range_failure(response, descriptor, requested, total,
+                      'missing_content_length' if content_length is None else 'incorrect_content_length')
+    return total
 
 
 @contextmanager
@@ -168,29 +241,28 @@ def source_url(rep_id, descriptor):
     return (directory(rep_id) / 'source.url').read_text()
 
 
-def download(info, work, limits, hook):
-    descriptor = resolve(info, limits)
+def download(info, descriptor, work, limits, hook):
     rep_id = descriptor['id']
     path = audio_path(rep_id, descriptor)
     url = descriptor['sourceUrl']
     from .admin_ops import dir_size
     from .library import free_disk
 
-    with upstream_range(url, headers={'Range': 'bytes=0-0'}) as probe:
-        match = re.fullmatch(r'bytes 0-0/([1-9][0-9]{0,11})',
-                             probe.headers.get('content-range', ''))
-        if not match:
-            raise Unavailable('invalid_range_response')
-        length = int(match[1])
-        validate_range(probe, f'bytes 0-0/{length}')
-        if probe.headers.get('content-length') != '1':
-            raise Unavailable('invalid_range_response')
-        first = probe.read(2)
-        if len(first) != 1:
-            raise Unavailable('invalid_range_response')
-        validator = probe.headers.get('etag', '')
-        if re.fullmatch(r'"[\x21\x23-\x7e]{1,256}"', validator):
-            descriptor['upstreamValidator'] = validator
+    requested = 'bytes=0-0'
+    extracted_length = info.get('filesize')
+    timing = dict(job_id=work.name, representation_id=rep_id, format_id=descriptor['formatId'])
+    with span('probe_range_validation', **timing):
+        with upstream_range(url, headers={'Range': requested}) as probe:
+            length = validate_range(probe, descriptor, requested, 0, 0, extracted_length or None)
+            try:
+                first = probe.read(2)
+            except IncompleteRead as exc:
+                range_failure(probe, descriptor, requested, length, 'probe_body_length_mismatch', len(exc.partial))
+            if len(first) != 1:
+                range_failure(probe, descriptor, requested, length, 'probe_body_length_mismatch', len(first))
+            validator = probe.headers.get('etag', '')
+            if re.fullmatch(r'"[\x21\x23-\x7e]{1,256}"', validator):
+                descriptor['upstreamValidator'] = validator
     settings = get_settings()
     reserve = limits['reserve_bytes']
     if 'MUIFY_MIN_FREE_BYTES' in os.environ:
@@ -199,18 +271,17 @@ def download(info, work, limits, hook):
         dir_size(settings.temp_dir) + length > limits['temporary_bytes']
     ) or free_disk() < reserve + length:
         raise Unavailable('resource_limit')
-    if info.get('filesize') and info['filesize'] != length:
-        raise Unavailable('representation_mismatch')
     descriptor['contentLength'] = length
     headers = {'Range': f'bytes=0-{length - 1}'}
     if descriptor['upstreamValidator']:
         headers['If-Match'] = validator
-    with upstream_range(url, headers=headers) as response:
-        validate_range(response, f'bytes 0-{length - 1}/{length}')
-        if response.headers.get('content-length') != str(length):
-            raise Unavailable('invalid_range_response')
-        if descriptor['upstreamValidator'] and response.headers.get('etag') != validator:
-            raise Unavailable('representation_mismatch')
+    with span('original_download', **timing), ExitStack() as stack:
+        with span('full_range_validation', **timing):
+            response = stack.enter_context(upstream_range(url, headers=headers))
+            validate_range(response, descriptor, headers['Range'], 0, length - 1, length)
+            if descriptor['upstreamValidator'] and response.headers.get('etag') != validator:
+                range_failure(response, descriptor, headers['Range'], length, 'validator_mismatch',
+                              code='representation_mismatch')
         path.parent.mkdir(mode=0o700)
         with pin(path.parent):
             (path.parent / 'source.url').write_text(url)
@@ -218,7 +289,10 @@ def download(info, work, limits, hook):
             with session_scope() as db:
                 db.add(OriginalAudio(job_id=work.name, id=rep_id,
                                      descriptor=json.dumps(descriptor), created_at=time.time()))
-            digest, hashes = receive(response, path, length, first, hook, limits['download_rate'])
+            mark('representation_published', **timing)
+            with span('original_body', **timing):
+                digest, hashes = receive(response, descriptor, headers['Range'], path, length,
+                                         first, hook, limits['download_rate'])
             manifest = {
                 'representationId': rep_id, 'contentLength': length, 'blockSize': BLOCK_SIZE,
                 'hashAlgorithm': 'SHA-256', 'fileSha256': digest, 'blockHashes': hashes,
@@ -228,22 +302,33 @@ def download(info, work, limits, hook):
             sidecar.replace(path.parent / 'manifest.json')
             with session_scope() as db:
                 db.get(OriginalAudio, work.name).digest = digest
+            mark('manifest_ready', **timing)
+            mark('original_ready', **timing)
     return path
 
 
-def receive(response, path, length, first, hook, rate):
+def receive(response, descriptor, requested, path, length, first, hook, rate):
     digest = hashlib.sha256()
     hashes = []
     partial = path.with_suffix('.part')
     done = 0
     started = last = time.monotonic()
+    def read_block():
+        try:
+            return response.read(BLOCK_SIZE)
+        except IncompleteRead as exc:
+            range_failure(response, descriptor, requested, length, 'download_body_length_mismatch',
+                          done + len(exc.partial), code='representation_mismatch')
+
     with partial.open('xb') as output:
-        for block in iter(lambda: response.read(BLOCK_SIZE), b''):
+        for block in iter(read_block, b''):
             if not done and block[:1] != first:
-                raise Unavailable('representation_mismatch')
+                range_failure(response, descriptor, requested, length, 'probe_prefix_mismatch', len(block),
+                              code='representation_mismatch')
             done += len(block)
             if done > length:
-                raise Unavailable('representation_mismatch')
+                range_failure(response, descriptor, requested, length, 'download_body_length_mismatch', done,
+                              code='representation_mismatch')
             output.write(block)
             digest.update(block)
             hashes.append(hashlib.sha256(block).hexdigest())
@@ -258,12 +343,13 @@ def receive(response, path, length, first, hook, rate):
                     hook({'status': 'downloading', 'downloaded_bytes': done, 'total_bytes': length})
                     last = time.monotonic()
         if done != length:
-            raise Unavailable('representation_mismatch')
+            range_failure(response, descriptor, requested, length, 'download_body_length_mismatch', done,
+                          code='representation_mismatch')
     partial.replace(path)
     return digest.hexdigest(), hashes
 
 
-def acquire_original(info, work, limits, hook):
+def acquire_original(info, work, limits, hook, supported=(), *, record_failure=True, prefer_140=False):
     """Reuse a verified original on conversion retry, otherwise attempt direct delivery."""
     with session_scope() as db:
         original = db.get(OriginalAudio, work.name)
@@ -275,17 +361,39 @@ def acquire_original(info, work, limits, hook):
             return None
         path = audio_path(original.id, json.loads(original.descriptor))
     else:
-        try:
-            path = download(info, work, limits, hook)
-        except (Unavailable, OSError, ValueError, UpstreamHTTPError) as exc:
-            code = str(exc) if isinstance(exc, Unavailable) else 'upstream_unavailable'
+        code = 'unsupported_representation'
+        path = None
+        choices = iter(candidates(info, supported, limits, prefer_140=prefer_140))
+        while True:
+            with span("representation_selection", job_id=work.name):
+                choice = next(choices, None)
+            if choice is None:
+                break
+            selected, descriptor = choice
+            hook({'status': 'downloading', 'downloaded_bytes': 0, 'total_bytes': 1})
+            try:
+                path = download(selected, descriptor, work, limits, hook)
+                break
+            except (Unavailable, OSError, ValueError, UpstreamHTTPError) as exc:
+                code = str(exc) if isinstance(exc, Unavailable) else 'upstream_unavailable'
+                with session_scope() as db:
+                    row = db.get(OriginalAudio, work.name)
+                    if row is not None:
+                        # The app may already have consumed this representation.
+                        row.error = code
+                        return None
+        if path is None:
+            if not record_failure:
+                return None
+            if code == 'unsupported_representation':
+                try:
+                    resolve(info, limits)
+                except Unavailable as exc:
+                    code = str(exc)
+                except ValueError:
+                    pass
             with session_scope() as db:
-                lock(db)
-                row = db.get(OriginalAudio, work.name)
-                if row is None:
-                    row = OriginalAudio(job_id=work.name, id=uuid4().hex, created_at=time.time())
-                    db.add(row)
-                row.error = code
+                db.add(OriginalAudio(job_id=work.name, id=uuid4().hex, created_at=time.time(), error=code))
             return None
     try:
         with pin(path.parent):

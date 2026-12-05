@@ -307,4 +307,5 @@ class HybridSession(Base):
     request_id: Mapped[str] = mapped_column(String)
     representations: Mapped[str] = mapped_column(String)
     expires_at: Mapped[float] = mapped_column(Float, index=True)
+    native_extraction: Mapped[bool] = mapped_column(default=False, server_default="0")
     error: Mapped[str] = mapped_column(String, default='')

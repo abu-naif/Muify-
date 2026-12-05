@@ -3,11 +3,14 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from threading import Event
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
 from .config import get_settings
+
+download_jobs_changed = Event()
 
 _engine = None
 _Session: sessionmaker[Session] | None = None
@@ -44,13 +47,24 @@ def get_sessionmaker() -> sessionmaker[Session]:
     return _Session
 
 
+def commit_session(db: Session) -> None:
+    db.commit()
+    from .playback_timing import mark
+    job_id = db.info.pop("playback_enqueue_job", None)
+    if job_id:
+        mark("enqueue_transaction_committed", job_id=job_id)
+    if db.info.pop("download_job_queued", False):
+        mark("worker_wakeup_signaled", job_id=job_id)
+        download_jobs_changed.set()
+
+
 @contextmanager
 def session_scope() -> Iterator[Session]:
     """Implement `session scope` for database session management. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
     db = get_sessionmaker()()
     try:
         yield db
-        db.commit()
+        commit_session(db)
     except Exception:
         db.rollback()
         raise
@@ -60,15 +74,8 @@ def session_scope() -> Iterator[Session]:
 
 def get_db() -> Iterator[Session]:
     """Implement `get db` for database session management. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
-    db = get_sessionmaker()()
-    try:
+    with session_scope() as db:
         yield db
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise
-    finally:
-        db.close()
 
 
 def reset_db() -> None:

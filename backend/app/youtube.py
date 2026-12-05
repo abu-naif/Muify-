@@ -12,6 +12,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from .playback_timing import mark, span
 from .config import get_settings
 from .security import allowed_image_url, watch_url
 
@@ -228,27 +229,49 @@ def acquire(video_id: str, directory: Path, on_progress, is_cancelled) -> Acquir
         'skip_download': False,
     }
     try:
-        with yt_dlp.YoutubeDL(options) as ydl:
-            from . import hybrid
-            source = None
-            if hybrid.reusable(directory):
-                source = hybrid.acquire_original({}, directory, limits, hook)
-                info = {}
-            if source is None:
-                supported = hybrid.preferences(directory)
-                if supported:
-                    info = ydl.extract_info(url, download=False) or {}
-                    selected = hybrid.select_format(info, supported, limits)
+        from . import hybrid
+        source = None
+        info = {}
+        if hybrid.reusable(directory):
+            source = hybrid.acquire_original({}, directory, limits, hook)
+        if source is None:
+            supported, prefer_140 = hybrid.preferences(directory)
+            if supported:
+                # Keep yt-dlp's default clients and webpage checks. The hybrid path
+                # can only use progressive formats, so skip HLS and DASH here.
+                progressive = {**options, 'extractor_args': {'youtube': {'skip': ['hls', 'dash']}}}
+                with yt_dlp.YoutubeDL(progressive) as ydl:
                     try:
-                        source = hybrid.acquire_original(selected, directory, limits, hook)
+                        with span('extraction', job_id=directory.name, configuration='progressive', resolver='yt-dlp'):
+                            info = ydl.extract_info(url, download=False) or {}
+                    except yt_dlp.utils.DownloadError as error:
+                        if _is_rate_limit(error) or _caused_by_cancel(error):
+                            raise
+                    try:
+                        source = hybrid.acquire_original(
+                            info, directory, limits, hook, supported, record_failure=False, prefer_140=prefer_140,
+                        )
                     except AcquireError:
                         hybrid.fail_original(directory.name, 'resource_limit')
-                    if source is None:
-                        ydl.process_info(info)
+            if source is None:
+                if is_cancelled():
+                    raise Cancelled()
+                with yt_dlp.YoutubeDL(options) as ydl:
+                    if supported:
+                        with span('extraction', job_id=directory.name, configuration='default', resolver='yt-dlp'):
+                            info = ydl.extract_info(url, download=False) or {}
+                        try:
+                            source = hybrid.acquire_original(
+                                info, directory, limits, hook, supported, prefer_140=prefer_140,
+                            )
+                        except AcquireError:
+                            hybrid.fail_original(directory.name, 'resource_limit')
+                        if source is None:
+                            with span('fallback_download', job_id=directory.name):
+                                ydl.process_info(info)
                     else:
-                        info = selected
-                else:
-                    info = ydl.extract_info(url, download=True) or {}
+                        with span('extraction_and_fallback_download', job_id=directory.name):
+                            info = ydl.extract_info(url, download=True) or {}
     except Cancelled:
         raise
     except Exception as error:
@@ -269,7 +292,9 @@ def acquire(video_id: str, directory: Path, on_progress, is_cancelled) -> Acquir
     if source.stat().st_size <= 0:
         raise AcquireError('Downloaded file was empty.')
 
-    path, mime = normalize_audio(source, directory, video_id)
+    mark("permanent_processing_started", job_id=directory.name)
+    with span("normalize_audio", job_id=directory.name):
+        path, mime = normalize_audio(source, directory, video_id)
     size = path.stat().st_size
     if size <= 0:
         path.unlink(missing_ok=True)
