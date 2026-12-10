@@ -113,9 +113,9 @@ def upstream(monkeypatch, body, container, *, changed=False, unsupported=False, 
 @pytest.mark.parametrize('container,mime', [('m4a', 'audio/mp4'), ('webm', 'audio/mpeg')])
 def test_hybrid_lifecycle(client, monkeypatch, tmp_path, container, mime, version):
     user = signup(client)
-    settings(hybrid_playback_enabled=True, native_extraction_enabled=True,
+    settings(hybrid_playback_enabled=True,
              aggregate_stream_mbps=15, user_stream_kbps=8000)
-    options = dict(hybridVersion=version, nativeExtractionSupported=version == 2)
+    options = dict(hybridVersion=version)
     other = TestClient(client.app)
     signup(other, username='grace_hopper')
     request_id = str(uuid4())
@@ -125,11 +125,7 @@ def test_hybrid_lifecycle(client, monkeypatch, tmp_path, container, mime, versio
         first, second = first_request.result().json(), second_request.result().json()
     assert first['state'] == 'preparing', first
     assert prepare(client, request_id, **options).json() == first
-    if version == 2:
-        assert first['nativeExtraction']['allowed']
-        assert first['nativeExtraction']['preferredFormatId'] == '140'
-    else:
-        assert 'nativeExtraction' not in first
+    assert 'nativeExtraction' not in first
     assert second['jobId'] == first['jobId']
     assert second['sessionId'] != first['sessionId']
     status = f"/api/playback/sessions/{first['sessionId']}"
@@ -207,11 +203,9 @@ def test_hybrid_lifecycle(client, monkeypatch, tmp_path, container, mime, versio
     with session_scope() as db:
         count = db.scalar(select(func.count()).select_from(HybridSession))
     ready = prepare(client, **options).json()
-    if version == 2:
-        assert ready['nativeExtraction']['reason'] == 'permanent_ready'
-        assert not ready['nativeExtraction']['allowed']
-        with session_scope() as db:
-            assert db.scalar(select(func.count()).select_from(HybridSession)) == count
+    assert 'nativeExtraction' not in ready
+    with session_scope() as db:
+        assert db.scalar(select(func.count()).select_from(HybridSession)) == count
     assert ready['state'] == 'ready'
     assert ready['sessionId'] is ready['jobId'] is None
     assert ready['permanent']['mimeType'] == mime
@@ -443,102 +437,15 @@ def test_progressive_extraction_only_retries_with_defaults_when_needed(
     assert calls == [{'youtube': {'skip': ['hls', 'dash']}}] + ([{}] if progressive_unavailable else [])
 
 
-@pytest.mark.parametrize(('changes', 'options', 'reason', 'hybrid_state'), [
-    ({'native_extraction_enabled': False}, {}, 'native_extraction_disabled', 'hybrid'),
-    ({'daily_stream_bytes': 1024}, {}, 'byte_quota_policy', 'fallback'),
-    ({'monthly_stream_bytes': 1024}, {}, 'byte_quota_policy', 'fallback'),
-    ({'hybrid_playback_enabled': False}, {}, 'hybrid_disabled', 'fallback'),
-    ({}, {'nativeExtractionSupported': False}, 'client_not_opted_in', 'hybrid'),
-    ({}, {'supportedRepresentations': ['wav/pcm']}, 'unsupported_representation', 'fallback'),
-    ({}, {'client': 'web'}, 'unsupported_client', 'fallback'),
-])
-def test_v2_denial_preserves_available_playback(client, monkeypatch, changes, options, reason, hybrid_state):
-    signup(client)
-    settings(**({'hybrid_playback_enabled': True, 'native_extraction_enabled': True} | changes))
-    initial = prepare(client, **({'hybridVersion': 2, 'nativeExtractionSupported': True} | options)).json()
-    assert initial['nativeExtraction'] == dict(allowed=False, preferredContainer=None, preferredCodec=None,
-                                               preferredFormatId=None, expiresAt=None, reason=reason)
-    upstream(monkeypatch, b'original fixture', 'm4a')
-    monkeypatch.setattr('backend.app.youtube.normalize_audio', lambda source, *_: (source, 'audio/mp4'))
-    assert worker.process_next().did
-    status = client.get(f"/api/playback/sessions/{initial['sessionId']}").json()
-    assert status['state'] == hybrid_state
-    assert status['permanent']['status'] == 'ready'
-
-
-def test_v2_needs_membership_and_does_not_accept_source_urls(client):
-    v2 = dict(hybridVersion=2, nativeExtractionSupported=True)
-    assert prepare(client, **v2).status_code == 401
+def test_prepare_needs_membership_and_omits_native_approval(client):
+    assert prepare(client, hybridVersion=2).status_code == 401
     signed = client.post('/api/signup', json={'username': 'new_listener', 'password': 'correct horse battery'})
     assert signed.status_code == 201
-    assert prepare(client, **v2).status_code == 403
+    assert prepare(client, hybridVersion=2).status_code == 403
     signup(client)
-    assert prepare(client, **v2, sourceUrl='https://example.invalid/audio').status_code == 422
-    with session_scope() as db:
-        from sqlalchemy import select
-        assert db.scalar(select(Job.id)) is None
-
-
-def test_v2_permission_returns_while_embedded_extractor_is_blocked(make_client, monkeypatch):
-    from threading import Event
-
-    started, unblock = Event(), Event()
-
-    def on_extract():
-        started.set()
-        if not unblock.wait(8):
-            raise RuntimeError('test must release extraction')
-
-    with make_client(MUIFY_EMBED_WORKER='1') as app:
-        signup(app)
-        settings(hybrid_playback_enabled=True, native_extraction_enabled=True)
-        upstream(monkeypatch, b'original fixture', 'm4a', on_extract=on_extract)
-        monkeypatch.setattr('backend.app.youtube.normalize_audio', lambda source, *_: (source, 'audio/mp4'))
-        try:
-            response = prepare(app, hybridVersion=2, nativeExtractionSupported=True)
-            assert response.status_code == 200
-            result = response.json()
-            assert result['nativeExtraction']['allowed']
-            assert result['representation'] is None
-            assert started.wait(5)
-            assert app.get(f"/api/playback/sessions/{result['sessionId']}").json()['state'] == 'preparing'
-        finally:
-            unblock.set()
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            state = app.get(f"/api/playback/sessions/{result['sessionId']}").json()
-            if state['permanent']['status'] == 'ready':
-                break
-            time.sleep(0.05)
-        assert state['permanent']['status'] == 'ready'
-
-
-def test_itag_140_preference_keeps_legacy_order():
-    common = dict(ext='m4a', acodec='mp4a.40.2', vcodec='none', availability='public',
-                  protocol='https', duration=70)
-    base = f'https://fixture.googlevideo.com/videoplayback?expire={int(time.time() + 5000)}'
-    info = dict(common, formats=[
-        dict(common, format_id=itag, url=f'{base}&itag={itag}') for itag in ('140', '141')
-    ])
-    formats = lambda prefer: [d['formatId'] for _, d in hybrid.candidates(
-        info, {'m4a/aac'}, {'duration_seconds': 3600}, prefer_140=prefer)]
-    assert formats(False) == ['141', '140']
-    assert formats(True) == ['140', '141']
-
-
-def test_v2_retry_rechecks_current_native_policy(client):
-    signup(client)
-    settings(hybrid_playback_enabled=True, native_extraction_enabled=True)
-    request_id = str(uuid4())
-    options = dict(hybridVersion=2, nativeExtractionSupported=True,
-                   supportedRepresentations=['webm/opus'])
-    initial = prepare(client, request_id, **options).json()
-    assert initial['nativeExtraction']['preferredContainer'] == 'webm'
-    assert initial['nativeExtraction']['preferredFormatId'] is None
-
-    settings(daily_stream_bytes=1024)
-    retry = prepare(client, request_id, **options).json()
-    assert retry['sessionId'] == initial['sessionId']
-    assert retry['jobId'] == initial['jobId']
-    assert retry['nativeExtraction']['reason'] == 'byte_quota_policy'
-    assert not retry['nativeExtraction']['allowed']
+    settings(hybrid_playback_enabled=True)
+    response = prepare(client, hybridVersion=2)
+    assert response.status_code == 200
+    body = response.json()
+    assert body['state'] == 'preparing'
+    assert 'nativeExtraction' not in body

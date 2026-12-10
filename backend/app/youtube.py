@@ -235,7 +235,7 @@ def acquire(video_id: str, directory: Path, on_progress, is_cancelled) -> Acquir
         if hybrid.reusable(directory):
             source = hybrid.acquire_original({}, directory, limits, hook)
         if source is None:
-            supported, prefer_140 = hybrid.preferences(directory)
+            supported = hybrid.preferences(directory)
             if supported:
                 # Keep yt-dlp's default clients and webpage checks. The hybrid path
                 # can only use progressive formats, so skip HLS and DASH here.
@@ -249,7 +249,7 @@ def acquire(video_id: str, directory: Path, on_progress, is_cancelled) -> Acquir
                             raise
                     try:
                         source = hybrid.acquire_original(
-                            info, directory, limits, hook, supported, record_failure=False, prefer_140=prefer_140,
+                            info, directory, limits, hook, supported, record_failure=False,
                         )
                     except AcquireError:
                         hybrid.fail_original(directory.name, 'resource_limit')
@@ -262,7 +262,7 @@ def acquire(video_id: str, directory: Path, on_progress, is_cancelled) -> Acquir
                             info = ydl.extract_info(url, download=False) or {}
                         try:
                             source = hybrid.acquire_original(
-                                info, directory, limits, hook, supported, prefer_140=prefer_140,
+                                info, directory, limits, hook, supported,
                             )
                         except AcquireError:
                             hybrid.fail_original(directory.name, 'resource_limit')

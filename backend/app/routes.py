@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import IntegrityError
@@ -1195,15 +1195,6 @@ class PlaybackPreparation(BaseModel):
     client: str = Field(max_length=32)
     hybridVersion: int
     supportedRepresentations: list[str] = Field(max_length=16)
-    nativeExtractionSupported: bool = False
-
-    @model_validator(mode='before')
-    @classmethod
-    def validate_v2_fields(cls, data):
-        if isinstance(data, dict) and data.get('hybridVersion') in (2, '2'):
-            if set(data).difference(cls.model_fields):
-                raise ValueError('Unexpected playback preparation field.')
-        return data
 
 
 def permanent_playback(track):
@@ -1241,7 +1232,7 @@ def playback_status(db, user, session, track, *, timing_request=None):
         if original.descriptor:
             descriptor = json.loads(original.descriptor)
             characteristics = descriptor.pop('_audioCharacteristics', None)
-            if session.native_extraction:
+            if characteristics is not None:
                 descriptor['audioCharacteristics'] = characteristics
             if f"{descriptor['container']}/{descriptor['codec']}" not in session.representations.split(','):
                 code = 'unsupported_representation'
@@ -1313,64 +1304,6 @@ def timed_playback_status(request, db, user, session, track):
     return result
 
 
-def native_permission(db, user, payload, result, session):
-    from . import hybrid
-    from .admin_models import StreamLease
-    from .admin_settings import value
-
-    permission = dict(allowed=False, preferredContainer=None, preferredCodec=None,
-                      preferredFormatId=None, expiresAt=None, reason=None)
-    if payload.client != 'android':
-        reason = 'unsupported_client'
-    elif result['permanent']['status'] == 'ready':
-        reason = 'permanent_ready'
-    elif not payload.nativeExtractionSupported:
-        reason = 'client_not_opted_in'
-    elif not value(db, 'native_extraction_enabled'):
-        reason = 'native_extraction_disabled'
-    elif not value(db, 'hybrid_playback_enabled'):
-        reason = 'hybrid_disabled'
-    elif not hybrid.direct_allowed(db, user):
-        reason = 'byte_quota_policy'
-    elif value(db, 'maintenance') or not value(db, 'streams_enabled'):
-        reason = 'playback_paused'
-    elif not hybrid.KEYS.intersection(payload.supportedRepresentations):
-        reason = 'unsupported_representation'
-    elif not session or not session.native_extraction:
-        reason = 'session_not_opted_in'
-    elif result['state'] not in ('preparing', 'hybrid'):
-        reason = 'hybrid_unavailable'
-    else:
-        supported = set(session.representations.split(',')).intersection(payload.supportedRepresentations)
-        if not supported:
-            return dict(permission, reason='unsupported_representation')
-        lease = db.get(StreamLease, f'{user.id}:{session.track_id}')
-        now = time.time()
-        if lease:
-            expires = min(session.expires_at, lease.touched_at + value(db, 'stream_timeout'))
-            if expires > now:
-                aac = 'm4a/aac' in supported
-                return dict(allowed=True, preferredContainer='m4a' if aac else 'webm',
-                            preferredCodec='aac' if aac else 'opus',
-                            preferredFormatId='140' if aac else None,
-                            expiresAt=datetime.fromtimestamp(expires, timezone.utc).isoformat(), reason=None)
-        reason = 'stream_lease_unavailable'
-    return dict(permission, reason=reason)
-
-
-def prepare_response(db, user, payload, request, result, session=None):
-    if payload.hybridVersion == 2:
-        permission = native_permission(db, user, payload, result, session)
-        result['nativeExtraction'] = permission
-        # A native client can act on the grant as soon as the response arrives.
-        commit_session(db)
-        trace = getattr(request.state, 'playback_timing', None)
-        if trace is not None:
-            trace.update(native_allowed=permission['allowed'], native_reason=permission['reason'])
-            request_mark(request, 'native_permission_completed')
-    return result
-
-
 @router.post('/playback/prepare/{video_id}')
 def prepare_playback(video_id: str, payload: PlaybackPreparation, request: Request,
                      user: User = Depends(require_user), db: Session = Depends(get_db)):
@@ -1400,8 +1333,7 @@ def prepare_playback(video_id: str, payload: PlaybackPreparation, request: Reque
             hybrid.reject(409, 'request_conflict')
         if previous.expires_at <= time.time():
             hybrid.reject(410, 'session_expired')
-        result = timed_playback_status(request, db, user, previous, track)
-        return prepare_response(db, user, payload, request, result, previous)
+        return timed_playback_status(request, db, user, previous, track)
 
     # Column-only lookup also finds hidden tracks filtered by the router.
     entry = db.execute(select(Track.id, Track.hidden).where(Track.video_id == video_id)).first()
@@ -1431,23 +1363,19 @@ def prepare_playback(video_id: str, payload: PlaybackPreparation, request: Reque
     request_mark(request, "stream_quota_started")
     stream_admission(db, user, track, request, 0, allow_prefetch=False)
     request_mark(request, "stream_quota_completed")
-    if not job_id and payload.hybridVersion == 2:
-        result = dict(state='ready', trackId=track.id, videoId=track.video_id, jobId=None,
-                      sessionId=None, representation=None, original=None, permanent=permanent, error=None)
-        return prepare_response(db, user, payload, request, result)
+    if not job_id:
+        return dict(state='ready', trackId=track.id, videoId=track.video_id, jobId=None,
+                    sessionId=None, representation=None, original=None, permanent=permanent, error=None)
     session = HybridSession(
         id=uuid.uuid4().hex, request_id=request_id, user_id=user.id,
         track_id=track.id, job_id=job_id, expires_at=time.time() + (hybrid.LEASE if job_id else 86400),
         representations=','.join(sorted(supported)) if job_id and not code else '', error=code,
-        native_extraction=bool(job_id and not code and payload.client == 'android'
-                               and payload.hybridVersion == 2 and payload.nativeExtractionSupported),
     )
     db.add(session)
     db.flush()
     if job_id and getattr(request.state, "playback_timing", None) is not None:
         db.info["playback_enqueue_job"] = job_id
-    result = timed_playback_status(request, db, user, session, track)
-    return prepare_response(db, user, payload, request, result, session)
+    return timed_playback_status(request, db, user, session, track)
 
 
 @router.get('/playback/sessions/{session_id}')

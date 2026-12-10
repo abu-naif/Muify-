@@ -80,7 +80,7 @@ def eligible(row, now):
 def preferences(work):
     with session_scope() as db:
         if not value(db, 'hybrid_playback_enabled') or db.get(OriginalAudio, work.name):
-            return set(), False
+            return set()
         sessions = db.scalars(select(HybridSession).where(
             HybridSession.job_id == work.name, HybridSession.expires_at > time.time()))
         eligible_sessions = [
@@ -88,15 +88,12 @@ def preferences(work):
             if eligible(row, time.time()) and direct_allowed(db, db.get(User, row.user_id))
         ]
         if not eligible_sessions:
-            return set(), False
+            return set()
         supported = [set(row.representations.split(',')) for row in eligible_sessions]
-        prefer_140 = value(db, 'native_extraction_enabled') and all(
-            row.native_extraction for row in eligible_sessions
-        )
-        return set.intersection(*supported) or set.union(*supported), prefer_140
+        return set.intersection(*supported) or set.union(*supported)
 
 
-def candidates(info, supported, limits, *, prefer_140=False):
+def candidates(info, supported, limits):
     if any(key.lower() in {'cookie', 'authorization', 'proxy-authorization'}
            for key in (info.get('http_headers') or {})):
         return
@@ -106,10 +103,7 @@ def candidates(info, supported, limits, *, prefer_140=False):
         if key not in supported:
             continue
         count = 0
-        ordered = formats
-        if prefer_140 and key == 'm4a/aac':
-            ordered = sorted(formats, key=lambda fmt: str((fmt or info).get('format_id')) != '140')
-        for fmt in ordered:
+        for fmt in formats:
             selected = {**info, **fmt}
             # Do not inherit the default format's transport fields on alternatives.
             for field in ('fragments', 'filesize', 'asr', 'audio_channels'):
@@ -349,7 +343,7 @@ def receive(response, descriptor, requested, path, length, first, hook, rate):
     return digest.hexdigest(), hashes
 
 
-def acquire_original(info, work, limits, hook, supported=(), *, record_failure=True, prefer_140=False):
+def acquire_original(info, work, limits, hook, supported=(), *, record_failure=True):
     """Reuse a verified original on conversion retry, otherwise attempt direct delivery."""
     with session_scope() as db:
         original = db.get(OriginalAudio, work.name)
@@ -363,7 +357,7 @@ def acquire_original(info, work, limits, hook, supported=(), *, record_failure=T
     else:
         code = 'unsupported_representation'
         path = None
-        choices = iter(candidates(info, supported, limits, prefer_140=prefer_140))
+        choices = iter(candidates(info, supported, limits))
         while True:
             with span("representation_selection", job_id=work.name):
                 choice = next(choices, None)

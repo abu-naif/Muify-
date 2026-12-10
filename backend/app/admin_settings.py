@@ -53,7 +53,6 @@ group('Streaming Settings', {
  'aggregate_stream_mbps': (15, 'Aggregate audio payload rate in Mbps. Zero means unlimited.', 0, 10000),
  'user_stream_kbps': (0, 'Per-account audio payload rate in kbps. Zero means unlimited.', 0, 1000000),
  'offline_enabled': (True, 'Allow new Save on this device operations. Previously saved files remain on devices.'),
- 'native_extraction_enabled': (False, 'Allow opted-in Android v2 clients to resolve their own provisional audio source.'),
  'hybrid_playback_enabled': (False, 'Allow Android hybrid playback when direct upstream delivery is permitted.'),
  'prefetch_enabled': (False, 'Prefetch the next stored song; consumes streaming quotas and an active song lease.'),
  'prefetch_bytes': (131072, 'Maximum bytes fetched ahead for the next stored song.', 1024, 1048576),
