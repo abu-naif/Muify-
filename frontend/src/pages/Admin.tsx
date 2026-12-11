@@ -18,8 +18,69 @@ const slugs = ['overview', 'music', 'import', 'queue', 'catalog', 'playlists', '
 const settingsGroups: Record<string, string> = { limits: 'Limits & Quotas', streaming: 'Streaming Settings', health: 'Server Health', backups: 'Backups', security: 'Security', maintenance: 'Maintenance' }
 const str = (v: unknown) => v == null ? 'Unavailable' : String(v)
 const date = (v: unknown) => typeof v === 'number' && v > 0 ? new Date(v * 1000).toLocaleString() : '—'
-const byteSetting = (key: string) => key.includes('bytes') || key.endsWith('_bytes') || key === 'download_rate'
-const label = (key: string) => key.replace(/([A-Z])/g, ' $1').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())
+const GIB = 1024 ** 3
+const MAX_GB = 200
+const gbSettings = new Set(['storage_bytes', 'reserve_bytes', 'song_bytes', 'temporary_bytes', 'download_rate', 'daily_stream_bytes', 'monthly_stream_bytes'])
+const byteSetting = (key: string) => !gbSettings.has(key) && (key.includes('bytes') || key.endsWith('_bytes'))
+const settingLabels: Record<string, string> = {
+  max_tracks: 'Limit songs numbers',
+  storage_bytes: 'Music storage limit',
+  reserve_bytes: 'Free disk reserve',
+  song_bytes: 'Max size per song',
+  temporary_bytes: 'Temporary download storage',
+  storage_warning: 'Storage warning threshold',
+  storage_critical: 'Storage critical threshold',
+  cleanup_enabled: 'Auto-clean temporary files',
+  download_rate: 'Download speed limit',
+  duration_seconds: 'Max song duration',
+  daily_imports: 'Daily imports per user',
+  daily_stream_bytes: 'Daily streaming quota',
+  monthly_stream_bytes: 'Monthly streaming quota',
+}
+const label = (key: string) => settingLabels[key] || key.replace(/([A-Z])/g, ' $1').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())
+const settingUnit = (key: string) => {
+  if (key === 'download_rate') return 'GB/s'
+  if (gbSettings.has(key)) return 'GB'
+  if (['max_tracks', 'daily_imports', 'max_playlist_songs', 'max_favourites'].includes(key)) return 'songs'
+  if (key.endsWith('_warning') || key.endsWith('_critical')) return key.startsWith('temperature_') ? '°C' : '%'
+  if (key.endsWith('_seconds') || key.endsWith('_timeout')) return 'sec'
+  if (['max_users', 'listeners'].includes(key)) return 'users'
+  if (key === 'max_playlists') return 'playlists'
+  if (['queue_limit', 'download_concurrency', 'conversion_concurrency'].includes(key)) return 'jobs'
+  if (key === 'aggregate_stream_mbps') return 'Mbps'
+  if (key === 'user_stream_kbps') return 'kbps'
+  return ''
+}
+const bytesToGb = (value: unknown) => {
+  const num = Number(value)
+  if (!Number.isFinite(num) || num <= 0) return '0'
+  const gb = num / GIB
+  if (gb >= 1) return String(Number(gb.toFixed(2)))
+  return String(Number(gb.toFixed(3)))
+}
+const gbToBytes = (gb: number, minimum: number, maximum: number) => {
+  const clamped = Math.min(MAX_GB, Math.max(0, gb))
+  const raw = Math.round(clamped * GIB)
+  if (clamped === 0) return Math.max(minimum, 0)
+  return Math.min(maximum, Math.max(minimum, raw))
+}
+const limitSections: { title: string; subtitle: string; keys: string[] }[] = [
+  {
+    title: 'Songs & Storage (GB)',
+    subtitle: 'Control how many songs and how much disk space (up to 200 GB) Muify can use.',
+    keys: ['max_tracks', 'storage_bytes', 'reserve_bytes', 'temporary_bytes', 'song_bytes', 'storage_warning', 'storage_critical', 'cleanup_enabled'],
+  },
+  {
+    title: 'Downloads & Queue',
+    subtitle: 'Manage concurrent imports, queue capacity, song duration, and download speed.',
+    keys: ['daily_imports', 'download_concurrency', 'conversion_concurrency', 'queue_limit', 'duration_seconds', 'download_retries', 'download_timeout', 'download_rate'],
+  },
+  {
+    title: 'Accounts & User Quotas',
+    subtitle: 'Set account registration rules and per-user playlist and favourite limits.',
+    keys: ['max_users', 'registration_enabled', 'invitation_only', 'user_imports', 'max_playlists', 'max_playlist_songs', 'max_favourites'],
+  },
+]
 
 function useLive<T>(path: string, seconds = 15) {
   const [data, setData] = useState<T>()
@@ -127,8 +188,102 @@ function Analytics({ compact }: { compact: boolean }) {
 function Settings({ group, diagnostics, run, confirm, revision, superUser }: Context & { group?: string; diagnostics?: boolean }) {
   const { data, error, refresh } = useLive<{ settings: Setting[]; diagnostics: string[] }>('/api/admin/settings', 60)
   const [draft, setDraft] = useState<Record<string, unknown>>({})
+  const [gbInputs, setGbInputs] = useState<Record<string, string>>({})
   useEffect(() => { void refresh() }, [revision, refresh])
-  return <><ErrorState error={error} />{!data ? <Loading /> : diagnostics ? <Panel title="Architecture & runtime capabilities"><ul className="admin-diagnostics">{data.diagnostics.map(s => <li key={s}><Check size={16} />{s}</li>)}</ul><p className="admin-empty">Settings are grouped under Limits & Quotas, Streaming Settings, Server Health, Backups, Security, and Maintenance.</p></Panel> : <Panel title={`${group} configuration`} aside={<Settings2 size={17} />}><p className="admin-panel-note">Changes apply to new operations without restarting. Existing music and playback are preserved. {superUser ? 'Only validated values are saved.' : 'Super administrator access is required to change settings.'}</p><form onSubmit={e => { e.preventDefault(); const task = async () => { await api('/api/admin/settings', { method: 'PATCH', body: JSON.stringify(draft) }); setDraft({}); await refresh() }; if (group === 'Maintenance') confirm('Apply these maintenance controls? New playback or import requests may be interrupted.', task); else void run(task) }}><div className="admin-setting-list">{data.settings.filter(s => s.group === group).map(s => <div className="admin-setting" key={s.key}><label htmlFor={s.key}><b>{label(s.key)}</b><small>{s.help}</small></label><div>{s.type === 'bool' ? <input id={s.key} type="checkbox" role="switch" disabled={!superUser} checked={Boolean(draft[s.key] ?? s.value)} onChange={e => setDraft({ ...draft, [s.key]: e.target.checked })} /> : s.choices.length ? <select id={s.key} disabled={!superUser} value={str(draft[s.key] ?? s.value)} onChange={e => setDraft({ ...draft, [s.key]: s.type === 'int' ? Number(e.target.value) : e.target.value })}>{s.choices.map(c => <option key={c} value={c}>{c}{s.key === 'audio_bitrate' ? ' kbps' : ''}</option>)}</select> : <input id={s.key} disabled={!superUser} type={s.type === 'int' ? 'number' : 'text'} min={s.minimum} max={s.maximum} value={str(draft[s.key] ?? s.value)} onChange={e => setDraft({ ...draft, [s.key]: s.type === 'int' ? Number(e.target.value) : e.target.value })} />}{byteSetting(s.key) && <small>{formatBytes(draft[s.key] ?? s.value)}{s.key === 'download_rate' ? '/s' : ''}</small>}<button type="button" disabled={!superUser} title={`Default: ${byteSetting(s.key) ? formatBytes(s.default) : s.default}`} onClick={() => setDraft({ ...draft, [s.key]: s.default })}>Reset</button></div></div>)}</div><div className="admin-save"><span>{Object.keys(draft).length} unsaved changes</span><button className="primary" disabled={!superUser || !Object.keys(draft).length}>Save changes</button></div></form></Panel>}</>
+  useEffect(() => { setDraft({}); setGbInputs({}) }, [group])
+
+  const formatMeta = (s: Setting) => {
+    const unit = settingUnit(s.key)
+    if (gbSettings.has(s.key)) {
+      const defGb = bytesToGb(s.default)
+      const defLabel = defGb === '0' ? 'Unlimited (0)' : `${defGb} ${unit}`
+      return `Default: ${defLabel} · Max: ${MAX_GB} ${unit}${s.minimum === 0 ? ' · 0 = unlimited' : ''}`
+    }
+    if (s.type === 'bool') return `Default: ${s.default ? 'On' : 'Off'}`
+    const defVal = typeof s.default === 'number' ? s.default.toLocaleString() : str(s.default)
+    const zeroHint = s.minimum === 0 && ['max_tracks', 'daily_imports', 'max_users', 'max_playlists', 'max_playlist_songs', 'max_favourites', 'aggregate_stream_mbps', 'user_stream_kbps'].includes(s.key) ? ' · 0 = unlimited' : ''
+    return `Default: ${defVal}${unit ? ` ${unit}` : ''}${zeroHint}`
+  }
+
+  const renderSetting = (s: Setting) => {
+    const isGb = gbSettings.has(s.key)
+    const unit = settingUnit(s.key)
+    const currentVal = draft[s.key] ?? s.value
+    const gbDisplay = gbInputs[s.key] ?? bytesToGb(currentVal)
+    return <div className="admin-setting" key={s.key}>
+      <label htmlFor={s.key}>
+        <b>{label(s.key)}</b>
+        <small>{s.help}</small>
+        <span className="admin-setting-meta">{formatMeta(s)}</span>
+      </label>
+      <div className="admin-setting-controls">
+        {s.type === 'bool' ? (
+          <input id={s.key} type="checkbox" role="switch" disabled={!superUser} checked={Boolean(currentVal)} onChange={e => setDraft({ ...draft, [s.key]: e.target.checked })} />
+        ) : s.choices.length ? (
+          <select id={s.key} disabled={!superUser} value={str(currentVal)} onChange={e => setDraft({ ...draft, [s.key]: s.type === 'int' ? Number(e.target.value) : e.target.value })}>
+            {s.choices.map(c => <option key={c} value={c}>{c}{s.key === 'audio_bitrate' ? ' kbps' : ''}</option>)}
+          </select>
+        ) : isGb ? (
+          <div className="admin-unit-field">
+            <input
+              id={s.key}
+              disabled={!superUser}
+              type="number"
+              inputMode="decimal"
+              min={s.minimum === 0 ? 0 : 0.001}
+              max={MAX_GB}
+              step="any"
+              value={gbDisplay}
+              onChange={e => {
+                const raw = e.target.value
+                setGbInputs({ ...gbInputs, [s.key]: raw })
+                const parsed = Number(raw)
+                if (raw !== '' && Number.isFinite(parsed) && parsed >= 0) {
+                  setDraft({ ...draft, [s.key]: gbToBytes(parsed, s.minimum, s.maximum) })
+                }
+              }}
+            />
+            <span className="admin-unit-tag">{unit}</span>
+          </div>
+        ) : (
+          <div className={unit ? 'admin-unit-field' : 'admin-plain-field'}>
+            <input
+              id={s.key}
+              disabled={!superUser}
+              type={s.type === 'int' ? 'number' : 'text'}
+              inputMode={s.type === 'int' ? 'numeric' : undefined}
+              min={s.minimum}
+              max={s.maximum}
+              value={str(currentVal)}
+              onChange={e => setDraft({ ...draft, [s.key]: s.type === 'int' ? Number(e.target.value) : e.target.value })}
+            />
+            {unit && <span className="admin-unit-tag">{unit}</span>}
+          </div>
+        )}
+        {byteSetting(s.key) && <small className="admin-setting-badge">{formatBytes(currentVal)}</small>}
+        <button
+          type="button"
+          className="admin-reset-btn"
+          disabled={!superUser}
+          title={`Reset to default`}
+          onClick={() => {
+            setDraft({ ...draft, [s.key]: s.default })
+            if (isGb) setGbInputs({ ...gbInputs, [s.key]: bytesToGb(s.default) })
+          }}
+        >Reset</button>
+      </div>
+    </div>
+  }
+
+  const groupSettings = data ? data.settings.filter(s => s.group === group) : []
+  const byKey = new Map(groupSettings.map(s => [s.key, s]))
+  const groupedBlocks = group === 'Limits & Quotas'
+    ? limitSections
+        .map(sec => ({ ...sec, items: sec.keys.map(k => byKey.get(k)).filter((x): x is Setting => Boolean(x)) }))
+        .filter(sec => sec.items.length > 0)
+    : null
+
+  return <><ErrorState error={error} />{!data ? <Loading /> : diagnostics ? <Panel title="Architecture & runtime capabilities"><ul className="admin-diagnostics">{data.diagnostics.map(s => <li key={s}><Check size={16} />{s}</li>)}</ul><p className="admin-empty">Settings are grouped under Limits & Quotas, Streaming Settings, Server Health, Backups, Security, and Maintenance.</p></Panel> : <Panel title={`${group} configuration`} aside={<Settings2 size={17} />}><p className="admin-panel-note">Changes apply immediately without restarting the server. Storage limits use GB (maximum 200 GB). {superUser ? 'Only validated values are saved.' : 'Super administrator access is required to change settings.'}</p><form onSubmit={e => { e.preventDefault(); const task = async () => { await api('/api/admin/settings', { method: 'PATCH', body: JSON.stringify(draft) }); setDraft({}); setGbInputs({}); await refresh() }; if (group === 'Maintenance') confirm('Apply these maintenance controls? New playback or import requests may be interrupted.', task); else void run(task) }}>{groupedBlocks ? groupedBlocks.map(sec => <div className="admin-setting-section" key={sec.title}><div className="admin-setting-section-head"><h3>{sec.title}</h3><p>{sec.subtitle}</p></div><div className="admin-setting-list">{sec.items.map(renderSetting)}</div></div>) : <div className="admin-setting-list">{groupSettings.map(renderSetting)}</div>}<div className="admin-save"><span>{Object.keys(draft).length} unsaved {Object.keys(draft).length === 1 ? 'change' : 'changes'}</span><button className="primary" disabled={!superUser || !Object.keys(draft).length}>Save changes</button></div></form></Panel>}</>
 }
 function Imports({ run }: Context) {
   const [urls, setUrls] = useState('')

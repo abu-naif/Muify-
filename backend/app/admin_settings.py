@@ -20,34 +20,36 @@ def s(value, group, help, minimum=0, maximum=10**15, choices=()):
     return Spec(value, group, help, minimum, maximum, choices)
 
 GIB = 1024**3
+MAX_STORAGE_BYTES = 200 * GIB
 SPECS = {}
 def group(name, entries):
     """Implement `group` for typed administrative settings. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
     for key, args in entries.items():
         SPECS[key] = s(args[0], name, args[1], *args[2:])
 group('Limits & Quotas', {
- 'storage_bytes': (50*GIB, 'Maximum music bytes. Zero means unlimited.'),
- 'reserve_bytes': (10*GIB, 'Free disk bytes reserved for Ubuntu.'),
- 'song_bytes': (20*1024**2, 'Maximum bytes per imported song.', 1),
- 'temporary_bytes': (5*GIB, 'Maximum temporary download bytes.', 1),
- 'storage_warning': (80, 'Storage warning percentage.', 1, 100),
- 'storage_critical': (95, 'Storage critical percentage.', 1, 100),
- 'cleanup_enabled': (True, 'Remove inactive temporary directories older than 24 hours.'),
+ 'max_tracks': (1000, 'Maximum number of downloaded songs kept on the server. Default is 1000. Set 0 for unlimited.', 0, 10**15),
+ 'storage_bytes': (50*GIB, 'Maximum disk space for downloaded music in GB (up to 200 GB). Set 0 for unlimited.', 0, MAX_STORAGE_BYTES),
+ 'reserve_bytes': (10*GIB, 'Minimum free disk space reserved for the operating system in GB (up to 200 GB).', 0, MAX_STORAGE_BYTES),
+ 'song_bytes': (20*1024**2, 'Maximum file size per imported song in GB (up to 200 GB).', 1, MAX_STORAGE_BYTES),
+ 'temporary_bytes': (5*GIB, 'Maximum temporary download storage in GB (up to 200 GB).', 1, MAX_STORAGE_BYTES),
+ 'storage_warning': (80, 'Disk usage percentage that triggers a warning alert.', 1, 100),
+ 'storage_critical': (95, 'Disk usage percentage that pauses new downloads.', 1, 100),
+ 'cleanup_enabled': (True, 'Automatically remove inactive temporary folders older than 24 hours.'),
  'conversion_concurrency': (1, 'Maximum simultaneous audio conversion jobs.', 1, 4),
- 'download_concurrency': (2, 'Maximum active downloads across workers.', 1, 8),
- 'queue_limit': (50, 'Maximum queued jobs.', 1, 10000),
- 'duration_seconds': (1800, 'Maximum imported song duration.', 1, 86400),
- 'daily_imports': (10, 'Daily imports per regular user. Zero means unlimited.'),
- 'download_retries': (3, 'Maximum interrupted download attempts.', 1, 10),
- 'download_timeout': (900, 'Download time budget in seconds.', 30, 7200),
- 'download_rate': (0, 'yt-dlp bytes per second per job. Zero means unlimited.'),
- 'max_users': (50, 'Maximum registered accounts. Zero means unlimited.'),
- 'registration_enabled': (True, 'Allow new registrations.'),
- 'invitation_only': (False, 'Require a valid single-use invitation.'),
- 'user_imports': (True, 'Allow regular users to import permitted sources.'),
- 'max_playlists': (50, 'Playlists per user. Zero means unlimited.'),
- 'max_playlist_songs': (1000, 'Songs per playlist. Zero means unlimited.'),
- 'max_favourites': (1000, 'Favourites per user. Zero means unlimited.'),
+ 'download_concurrency': (2, 'Maximum active downloads running at the same time.', 1, 8),
+ 'queue_limit': (50, 'Maximum total songs allowed in the download queue.', 1, 10000),
+ 'duration_seconds': (1800, 'Maximum length of an imported song in seconds (1800s = 30 min).', 1, 86400),
+ 'daily_imports': (10, 'Daily song imports per regular user. Set 0 for unlimited.'),
+ 'download_retries': (3, 'Maximum retry attempts for an interrupted download.', 1, 10),
+ 'download_timeout': (900, 'Maximum time allowed per download job in seconds.', 30, 7200),
+ 'download_rate': (0, 'Maximum download speed per job in GB/s (up to 200 GB/s). Set 0 for unlimited.', 0, MAX_STORAGE_BYTES),
+ 'max_users': (50, 'Maximum registered user accounts. Set 0 for unlimited.'),
+ 'registration_enabled': (True, 'Allow new users to create accounts.'),
+ 'invitation_only': (False, 'Require a valid single-use invitation code to register.'),
+ 'user_imports': (True, 'Allow regular users to import new songs.'),
+ 'max_playlists': (50, 'Maximum playlists each user can create. Set 0 for unlimited.'),
+ 'max_playlist_songs': (1000, 'Maximum songs allowed inside a single playlist. Set 0 for unlimited.'),
+ 'max_favourites': (1000, 'Maximum favourite songs per user. Set 0 for unlimited.'),
 })
 group('Streaming Settings', {
  'aggregate_stream_mbps': (15, 'Aggregate audio payload rate in Mbps. Zero means unlimited.', 0, 10000),
@@ -59,8 +61,8 @@ group('Streaming Settings', {
  'listeners': (10, 'Maximum active accounts. Existing leases survive reductions.', 1, 10000),
  'streams_per_user': (2, 'Concurrent distinct songs per account.', 1, 100),
  'stream_timeout': (120, 'Inactive playback lease expiry in seconds.', 30, 3600),
- 'daily_stream_bytes': (0, 'Daily byte quota per user. Zero means unlimited.'),
- 'monthly_stream_bytes': (0, 'Monthly byte quota per user. Zero means unlimited.'),
+ 'daily_stream_bytes': (0, 'Daily streaming quota per user in GB (up to 200 GB). Set 0 for unlimited.', 0, MAX_STORAGE_BYTES),
+ 'monthly_stream_bytes': (0, 'Monthly streaming quota per user in GB (up to 200 GB). Set 0 for unlimited.', 0, MAX_STORAGE_BYTES),
  'api_page_size': (200, 'Maximum page size for the library API.', 10, 1000),
  'metadata_cache_seconds': (1800, 'External search cache expiration.', 30, 86400),
 })

@@ -234,11 +234,21 @@ def _purge_track(db: Session, track: Track) -> None:
     db.delete(track)
 
 
+def effective_max_tracks(db: Session) -> int:
+    """Return the configured song limit from Admin settings, falling back to MUIFY_MAX_TRACKS / 1000."""
+    import json
+    from .admin_models import AdminSetting
+    row = db.get(AdminSetting, 'max_tracks')
+    if row is not None:
+        return int(json.loads(row.value))
+    return get_settings().max_tracks
+
+
 def enforce_cap(db: Session, *, room_for: int = 0) -> None:
     """Implement `enforce cap` for shared library and playback domain rules. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
-    settings = get_settings()
-    if ready_count(db) + max(0, room_for) > settings.max_tracks:
-        raise http_error(507, 'Library capacity reached. Remove songs or increase MUIFY_MAX_TRACKS.')
+    limit = effective_max_tracks(db)
+    if limit > 0 and ready_count(db) + max(0, room_for) > limit:
+        raise http_error(507, 'Library capacity reached. Remove songs or increase Limit songs numbers in Admin → Limits & Quotas.')
 
 
 def free_disk() -> int:

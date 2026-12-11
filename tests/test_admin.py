@@ -258,3 +258,23 @@ def test_stored_session_hash_cannot_authenticate_as_cookie(client):
     client.cookies.clear()
     client.cookies.set(SESSION_COOKIE,stored)
     assert client.get('/api/admin/overview').status_code==401
+
+
+def test_max_tracks_setting_and_200gb_storage_cap(client, monkeypatch):
+    promote(client)
+    from backend.app.admin_settings import GIB
+    from backend.app.worker import process_next
+    _fake_acquire(monkeypatch)
+    settings_rows = {row['key']: row for row in client.get('/api/admin/settings').json()['settings']}
+    assert settings_rows['max_tracks']['default'] == 1000
+    assert settings_rows['max_tracks']['value'] == 1000
+    assert settings_rows['storage_bytes']['maximum'] == 200 * GIB
+    assert client.patch('/api/admin/settings', json={'storage_bytes': 201 * GIB}).status_code == 400
+    assert client.patch('/api/admin/settings', json={'storage_bytes': 200 * GIB}).status_code == 200
+    assert client.patch('/api/admin/settings', json={'max_tracks': 1}).status_code == 200
+    assert client.get('/api/tracks').json()['limit'] == 1
+    assert client.post('/api/downloads', json={'videoId': 'aaaaaaaaaaa'}).status_code == 201
+    process_next()
+    assert client.post('/api/downloads', json={'videoId': 'bbbbbbbbbbb'}).status_code == 507
+    assert client.patch('/api/admin/settings', json={'max_tracks': 0}).status_code == 200
+    assert client.post('/api/downloads', json={'videoId': 'bbbbbbbbbbb'}).status_code == 201

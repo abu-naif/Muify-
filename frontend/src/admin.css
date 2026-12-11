@@ -4,3 +4,39 @@
 @media(max-width:767px){.admin-sidebar{position:fixed;inset:0 auto 0 0;z-index:70;width:270px;transform:translateX(-100%)}.admin-sidebar.open{transform:translateX(0)}.admin-scrim{display:block!important;position:fixed;inset:0;background:#0009!important;z-index:65;border:0!important;border-radius:0!important}.admin-nav-label button{display:flex}.admin-menu{display:inline-flex!important;padding:5px!important;min-height:30px!important;border:0!important}.admin-top{height:60px;gap:12px;padding:0 16px}.admin-content{padding:22px 15px}.admin-heading h1{font-size:26px}.admin-heading{margin-bottom:18px}.admin-stat{padding:17px;min-height:132px}.admin-stat strong{font-size:25px}.admin-stat-icon{display:none}.admin-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.admin-setting{align-items:flex-start;flex-direction:column;gap:12px}.admin-setting label{max-width:100%}.admin-setting>div{width:100%}.admin-setting input:not([type=checkbox]){flex:1;width:100%}.admin-tool-grid{grid-template-columns:1fr}.admin-chart{height:170px;margin-left:18px;margin-right:18px}.admin-toolbar{gap:8px}.admin-toolbar input[type=date]{width:125px}.admin-toast{bottom:30px;right:20px}.admin-root>.hidden{display:none}.admin-form{padding:18px}.admin-modal{padding:20px}.admin-footer{margin:10px 16px 22px}.admin-footer span{display:none}}
 
 @media(max-width:767px){.admin-mobile-player>div{bottom:12px!important}.admin-main{padding-bottom:80px}}
+
+/* Clearer, unit-badged, mobile-responsive Limits & Settings layout */
+.admin-setting-section{border-top:1px solid #ffffff0c}
+.admin-setting-section:first-child{border-top:0}
+.admin-setting-section-head{padding:18px 20px 6px}
+.admin-setting-section-head h3{margin:0;font-size:12px;font-weight:650;letter-spacing:.9px;text-transform:uppercase;color:#ffb35d}
+.admin-setting-section-head p{margin:5px 0 0;font-size:11.5px;color:#a592b0;line-height:1.5}
+.admin-setting label b{font-size:13px;font-weight:600;color:#f1e8f6}
+.admin-setting label small{font-size:11.5px;color:#b29ebe;margin-top:4px}
+.admin-setting-meta{display:inline-block;margin-top:6px;font-size:10.5px;color:#937fa0;background:#ffffff05;border:1px solid #ffffff0a;border-radius:6px;padding:2px 8px}
+.admin-setting-controls{display:flex;align-items:center;gap:10px;flex-shrink:0}
+.admin-unit-field{display:inline-flex;align-items:center;border:1px solid #ffffff1a;background:#170d19;border-radius:8px;overflow:hidden;min-height:38px}
+.admin-unit-field:focus-within{border-color:#ff941f99}
+.admin-unit-field input{border:0!important;background:transparent!important;border-radius:0!important;width:116px!important;padding:8px 10px!important;font-variant-numeric:tabular-nums}
+.admin-unit-tag{padding:0 10px;font-size:11px;font-weight:600;color:#ffb35d;background:#ff941f14;border-left:1px solid #ffffff10;align-self:stretch;display:inline-flex;align-items:center;white-space:nowrap}
+.admin-plain-field input{width:180px}
+.admin-setting-badge{font-size:11px;color:#b4a2c0;white-space:nowrap}
+.admin-reset-btn{border:1px solid #ffffff12!important;background:#ffffff04!important;color:#bdaac9!important;font-size:11px!important;padding:6px 10px!important;min-height:36px!important;border-radius:8px!important;white-space:nowrap}
+.admin-reset-btn:hover{border-color:#ff941f60!important;color:#fff!important}
+
+@media(max-width:767px){
+  .admin-setting-section-head{padding:16px 14px 4px}
+  .admin-setting-list{padding:0 14px}
+  .admin-setting{padding:16px 0;gap:12px}
+  .admin-setting label b{font-size:14px}
+  .admin-setting label small{font-size:12px}
+  .admin-setting-controls{width:100%;flex-wrap:wrap;justify-content:space-between;gap:8px}
+  .admin-unit-field{flex:1 1 160px;min-height:44px}
+  .admin-unit-field input{flex:1;width:100%!important;font-size:16px!important;padding:10px 12px!important}
+  .admin-plain-field{flex:1 1 160px}
+  .admin-plain-field input{width:100%!important;font-size:16px!important;min-height:44px}
+  .admin-setting-controls select{flex:1 1 160px;font-size:16px!important;min-height:44px}
+  .admin-reset-btn{min-height:44px!important;padding:8px 14px!important;font-size:12px!important}
+  .admin-save{flex-direction:column;align-items:stretch;gap:10px;padding:14px}
+  .admin-save button.primary{width:100%;min-height:44px;font-size:13px}
+}

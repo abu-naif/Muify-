@@ -26,6 +26,7 @@ from .library import (
     create_playlist,
     download_counts,
     dump_tracks,
+    effective_max_tracks,
     enqueue,
     ensure_settings,
     follow_artist,
@@ -235,7 +236,7 @@ def health(db: Session = Depends(get_db)):
     """Handle the `health` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
     settings = get_settings()
     from .worker_health import status as worker_status
-    return {'ok': True, 'build': settings.build, 'subscriptionApiVersion': 1, 'embeddedWorker': settings.embed_worker, 'downloadWorker': worker_status(db), 'maxTracks': settings.max_tracks, 'maxBytes': settings.max_bytes}
+    return {'ok': True, 'build': settings.build, 'subscriptionApiVersion': 1, 'embeddedWorker': settings.embed_worker, 'downloadWorker': worker_status(db), 'maxTracks': effective_max_tracks(db), 'maxBytes': settings.max_bytes}
 
 
 @router.get('/version')
@@ -594,7 +595,7 @@ def tracks(
     stored = int(db.scalar(select(func.count()).select_from(Track).where(Track.status == 'ready')) or 0)
     return {
         'tracks': dump_tracks(db, user.id, rows),
-        'limit': get_settings().max_tracks,
+        'limit': effective_max_tracks(db),
         'stored': stored,
         'offset': page_offset,
         'total': total,
