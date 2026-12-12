@@ -140,6 +140,8 @@ def create_app() -> FastAPI:
     from .subscription_api import router as subscription_router, admin_router as subscription_admin_router
     app.include_router(subscription_router)
     app.include_router(subscription_admin_router)
+    from .jam import router as jam_router
+    app.include_router(jam_router)
     init_db()
 
     @app.middleware('http')

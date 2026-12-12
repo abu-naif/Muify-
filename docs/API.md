@@ -48,6 +48,15 @@ Writes from another site are rejected: a non-GET request whose `Origin` host dif
 | `POST` | `/api/follows` | Body `{ name }`. Follows that artist string. |
 | `DELETE` | `/api/follows/{name}` | Unfollows. |
 
+## Recommendations and listening events
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `GET` | `/api/recommendations/home?limit=20&exclude=` | Multi-seed personalized Home feed blending recent mood, rediscoveries (unplayed ≥5 days), acoustic/taste clusters, and YouTube Music radio. |
+| `GET` | `/api/recommendations/next?trackId=&videoId=&limit=8&exclude=` | Session-aware next-song ranking combining time-decayed transitions, 45-minute session context, acoustic cosine similarity, collaborative co-listens, metadata, and YTMusic radio/related tracks. |
+| `POST` | `/api/listening-events` | Records `play`, `skip`, `complete`, `like`, `unlike`, or `transition` with `position`, `duration`, and `source`; invalidates the caller’s recommendation cache. |
+| `GET` | `/api/listening-events?limit=50` | Recent listening events for the signed-in listener. |
+
 ## Favourites and playlists
 
 | Method | Path | What it does |
@@ -82,6 +91,16 @@ Import admission checks maintenance mode, the import switch, daily quota, durati
 | `GET`, `HEAD` | `/api/stream/{id}?t=` | The audio file. Cookie or token. Honors Range. Sets stream lease and byte-rate hints consumed by the bandwidth middleware. Header `X-Muify-Offline: 1` is rejected when offline saves are disabled. |
 | `GET` | `/api/artwork/{id}?t=` | JPEG cover, or 404. |
 | `GET` | `/api/playback-settings` | `prefetch_enabled`, `prefetch_bytes`, `offline_enabled`, `announcement`. |
+
+## Live Jam sessions
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `POST` | `/api/jam` | Creates a 6-character Jam room (optionally seeded with current queue, index, position, play state, and `guestsCanControl`). |
+| `GET` | `/api/jam/{code}` | Validates and returns the live room snapshot with per-recipient signed `streamUrl` tokens. |
+| `POST` | `/api/jam/{code}/leave` | Leaves the Jam room (transfers host if another participant remains, or closes when empty). |
+| `DELETE` | `/api/jam/{code}` | Host/admin ends the Jam immediately and notifies all connected participants. |
+| `WS` | `/api/jam/{code}/ws?client=web\|android` | Real-time Jam sync socket. Broadcasts `state` with `serverTimeMs` for drift-compensated sync; accepts `play`, `pause`, `seek`, `next`, `previous`, `set_track`, `set_queue`, `add_track`, `remove_track`, `set_permissions`, `sync`, and `end`. |
 
 ## Membership
 

@@ -223,6 +223,12 @@ def _run(job_id: str) -> str:
         temporary.replace(target)
         with span("artwork", job_id=job_id):
             art_name = save_thumbnail(track_id, result.thumbnail) if result.thumbnail else ''
+        audio_vec = ''
+        try:
+            from .audio_features import extract_features, serialize_vector
+            audio_vec = serialize_vector(extract_features(target, result.duration))
+        except Exception:
+            log.debug('acoustic features skipped for %s', video_id, exc_info=True)
         with session_scope() as db:
             job = db.get(Job, job_id)
             track = db.get(Track, track_id)
@@ -234,6 +240,8 @@ def _run(job_id: str) -> str:
             track.mime = result.mime
             track.size = target.stat().st_size
             track.status = 'ready'
+            if audio_vec:
+                track.audio_features = audio_vec
             track.title = result.title or track.title
             track.artist = result.artist or track.artist
             if result.album:

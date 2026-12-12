@@ -299,3 +299,118 @@ def test_cache_prune_drops_expired_rows(client):
     with session_scope() as db:
         keys = set(db.scalars(select(RecommendationCache.cache_key)))
     assert keys == {'new'}
+
+
+def test_session_context_influences_next_recommendation(client):
+    user = signup(client)
+    from backend.app.db import session_scope
+    from backend.app.models import ListenEvent, SongTransition
+    with session_scope() as db:
+        prev = add_track(db, 'prev', artist='Alpha')
+        seed = add_track(db, 'seed', artist='Beta')
+        session_pick = add_track(db, 'sesspick', artist='Gamma')
+        now = time.time()
+        db.add(ListenEvent(
+            id=uuid.uuid4().hex, user_id=user['id'], track_id=prev.id, video_id=prev.video_id,
+            event_type='complete', source='queue', position=190, duration=200, created_at=now - 120,
+        ))
+        db.add(SongTransition(
+            id=uuid.uuid4().hex, user_id=user['id'], from_video_id=prev.video_id,
+            to_video_id=session_pick.video_id, weight=4.0, hits=2, updated_at=now - 60,
+        ))
+        seed_video, pick_video = seed.video_id, session_pick.video_id
+    body = client.get('/api/recommendations/next', params={'videoId': seed_video, 'limit': 5}).json()
+    assert body['recommendations']
+    assert body['recommendations'][0]['videoId'] == pick_video
+    assert 'session' in body['recommendations'][0]['reasons']
+
+
+def test_time_decay_prefers_recent_transitions_over_stale_ones(client):
+    user = signup(client)
+    from backend.app.db import session_scope
+    from backend.app.models import SongTransition
+    with session_scope() as db:
+        seed = add_track(db, 'seed', artist='North')
+        stale = add_track(db, 'stale', artist='East')
+        fresh = add_track(db, 'fresh', artist='West')
+        now = time.time()
+        db.add(SongTransition(
+            id=uuid.uuid4().hex, user_id=user['id'], from_video_id=seed.video_id,
+            to_video_id=stale.video_id, weight=3.0, hits=1, updated_at=now - 120 * 86400,
+        ))
+        db.add(SongTransition(
+            id=uuid.uuid4().hex, user_id=user['id'], from_video_id=seed.video_id,
+            to_video_id=fresh.video_id, weight=3.0, hits=1, updated_at=now - 60,
+        ))
+        seed_video, fresh_video, stale_video = seed.video_id, fresh.video_id, stale.video_id
+    videos = [item['videoId'] for item in client.get('/api/recommendations/next', params={'videoId': seed_video}).json()['recommendations']]
+    assert videos.index(fresh_video) < videos.index(stale_video)
+
+
+def test_acoustic_similarity_surfaces_matching_sound_across_artists(client):
+    signup(client)
+    from backend.app.audio_features import serialize_vector
+    from backend.app.db import session_scope
+    chill_vec = serialize_vector([0.2, 0.25, 0.15, 0.70, 0.25, 0.05, 0.15, 0.85])
+    chill_match = serialize_vector([0.22, 0.24, 0.16, 0.68, 0.26, 0.06, 0.18, 0.82])
+    loud_metal = serialize_vector([0.95, 0.80, 0.85, 0.10, 0.30, 0.60, 0.90, 0.15])
+    with session_scope() as db:
+        seed = add_track(db, 'chillseed', artist='Artist One')
+        seed.audio_features = chill_vec
+        match = add_track(db, 'chillmatch', artist='Artist Two')
+        match.audio_features = chill_match
+        clash = add_track(db, 'loudclash', artist='Artist Three')
+        clash.audio_features = loud_metal
+        seed_video, match_video, clash_video = seed.video_id, match.video_id, clash.video_id
+    body = client.get('/api/recommendations/next', params={'videoId': seed_video, 'limit': 5}).json()
+    videos = [item['videoId'] for item in body['recommendations']]
+    assert videos[0] == match_video
+    assert 'acoustic' in body['recommendations'][0]['reasons']
+    assert clash_video not in videos
+
+
+def test_audio_feature_vector_distinguishes_bass_from_bright_signal():
+    import math
+    from array import array
+    from backend.app.audio_features import SAMPLE_RATE, compute_vector_from_pcm, cosine_similarity
+    # 2 seconds of pure 120 Hz bass sine wave vs 3500 Hz bright sine wave
+    n = SAMPLE_RATE * 2
+    bass = array('h', (int(12000 * math.sin(2 * math.pi * 120 * i / SAMPLE_RATE)) for i in range(n)))
+    bright = array('h', (int(12000 * math.sin(2 * math.pi * 3500 * i / SAMPLE_RATE)) for i in range(n)))
+    v_bass = compute_vector_from_pcm(bass)
+    v_bright = compute_vector_from_pcm(bright)
+    assert v_bass is not None and v_bright is not None
+    assert v_bass[3] > v_bright[3]  # low_ratio higher for bass
+    assert v_bright[5] > v_bass[5]  # high_ratio higher for bright
+    assert cosine_similarity(tuple(v_bass), tuple(v_bass)) > 0.99
+    assert cosine_similarity(tuple(v_bass), tuple(v_bright)) < 0.85
+
+
+def test_home_recommendations_blend_multiple_seeds_and_rediscoveries(client):
+    assert client.get('/api/recommendations/home').status_code == 401
+    user = signup(client)
+    from backend.app.db import session_scope
+    from backend.app.models import History, LibraryItem
+    with session_scope() as db:
+        recent_seed = add_track(db, 'recentseed', artist='North')
+        related_recent = add_track(db, 'recentnext', artist='North')
+        old_fav = add_track(db, 'oldfav', artist='South')
+        now = time.time()
+        db.add(History(
+            id=uuid.uuid4().hex, user_id=user['id'], track_id=recent_seed.id,
+            played_at=now - 30, listened_seconds=180,
+        ))
+        db.add(LibraryItem(
+            id=uuid.uuid4().hex, user_id=user['id'], track_id=old_fav.id,
+            play_count=8, last_played=now - 10 * 86400, created_at=now - 20 * 86400,
+        ))
+        related_video, fav_video = related_recent.video_id, old_fav.video_id
+    body = client.get('/api/recommendations/home', params={'limit': 10}).json()
+    assert body['cached'] is False
+    videos = [item['videoId'] for item in body['recommendations']]
+    assert related_video in videos
+    assert fav_video in videos
+    fav_item = next(item for item in body['recommendations'] if item['videoId'] == fav_video)
+    assert 'rediscover' in fav_item['reasons']
+    cached = client.get('/api/recommendations/home', params={'limit': 10}).json()
+    assert cached['cached'] is True

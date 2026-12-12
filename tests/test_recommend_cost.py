@@ -11,10 +11,14 @@ from tests.test_muify import signup
 
 
 def _rss() -> int:
-    with open('/proc/self/status', encoding='ascii') as handle:
-        for line in handle:
-            if line.startswith('VmRSS:'):
-                return int(line.split()[1]) * 1024
+    try:
+        with open('/proc/self/status', encoding='ascii') as handle:
+            for line in handle:
+                if line.startswith('VmRSS:'):
+                    return int(line.split()[1]) * 1024
+    except OSError:
+        import resource
+        return int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
     return 0
 
 

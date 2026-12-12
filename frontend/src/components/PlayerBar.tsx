@@ -1,7 +1,8 @@
-import { ListMusic, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume2, VolumeX } from 'lucide-react'
+import { ListMusic, Pause, Play, Radio, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume2, VolumeX } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { formatTime } from '../format'
+import { useJam } from '../jam'
 import { usePlayer, type BufferRange } from '../player'
 import { Artwork } from './music'
 
@@ -54,6 +55,7 @@ export function PlayerBar() {
   const pending = usePlayer((state) => state.pending)
   const error = usePlayer((state) => state.error)
   const ranges = usePlayer((state) => state.bufferedRanges)
+  const jamRoom = useJam((state) => state.room)
   const here = useLocation()
   if (!track && !pending) return null
   return (
@@ -87,7 +89,8 @@ export function PlayerBar() {
         </div>
         {(error || pending || (waiting && playing)) && <p className="truncate text-center text-xs text-gold">{error || (pending ? `${pending.status} · ${pending.progress}%` : 'Buffering…')}</p>}
       </div>
-      <div className="flex w-56 items-center gap-2">
+      <div className="flex w-64 items-center gap-2">
+        <Link to={jamRoom ? `/jam/${jamRoom.code}` : '/jam'} className={`grid h-11 w-11 place-items-center rounded-full hover:text-paper ${jamRoom ? 'text-accent' : 'text-mist'}`} aria-label="Jam session"><Radio size={18} /></Link>
         <Link to="/queue" className="grid h-11 w-11 place-items-center rounded-full text-mist hover:text-paper" aria-label="Play queue"><ListMusic size={18} /></Link>
         <button type="button" className="grid h-11 w-11 place-items-center text-mist" aria-label={volume === 0 ? 'Unmute' : 'Mute'} onClick={() => usePlayer.getState().setVolume(volume === 0 ? 0.8 : 0)}>
           {volume === 0 ? <VolumeX size={18} /> : <Volume2 size={18} />}
@@ -108,6 +111,7 @@ export function MiniPlayer({ count = 0, docked = false }: { count?: number; dock
   const currentTime = usePlayer((state) => state.currentTime)
   const duration = usePlayer((state) => state.duration || track?.duration || 0)
   const ranges = usePlayer((state) => state.bufferedRanges)
+  const jamRoom = useJam((state) => state.room)
   const here = useLocation()
   if (!track && !pending) return null
   return (

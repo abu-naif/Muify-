@@ -12,6 +12,8 @@ import { musicAccess } from './premium'
 const AdminPage = lazy(() => import('./pages/Admin').then(module => ({ default: module.AdminPage })))
 // DownloadsPage: frontend state, API, or UI behavior for this part of Muify.
 const DownloadsPage = lazy(() => import('./pages/Downloads').then((module) => ({ default: module.DownloadsPage })))
+// JamPage: live collaborative listening session page.
+const JamPage = lazy(() => import('./pages/Jam').then((module) => ({ default: module.JamPage })))
 // LibraryPage: frontend state, API, or UI behavior for this part of Muify.
 const LibraryPage = lazy(() => import('./pages/Library').then((module) => ({ default: module.LibraryPage })))
 // FavouritesPage: frontend state, API, or UI behavior for this part of Muify.
@@ -89,6 +91,8 @@ function Routed() {
             <Route path="search" element={<SearchPage />} />
             <Route path="library" element={<LibraryPage />} />
             <Route path="downloads" element={<DownloadsPage />} />
+            <Route path="jam" element={<JamPage />} />
+            <Route path="jam/:code" element={<JamPage />} />
             <Route path="favourites" element={<FavouritesPage />} />
             <Route path="queue" element={<QueuePage />} />
             <Route path="stats" element={<StatsPage />} />

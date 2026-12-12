@@ -20,7 +20,7 @@ New accounts start without music access. An administrator approves a request or 
 
 ## Documentation
 
-The maintained guides are [architecture](docs/ARCHITECTURE.md), [website behavior](docs/WEBSITE.md), [files](docs/FILES.md), [HTTP API](docs/API.md), [function responsibilities](docs/FUNCTIONS.md), [administration](docs/ADMIN.md), [subscriptions](docs/SUBSCRIPTIONS.md), [download recovery](docs/DOWNLOAD_RECOVERY.md), and [implementation limits](docs/IMPLEMENTATION.md). The generated [function inventory](docs/Muify_Function_Reference.md) provides a compact symbol index.
+The maintained guides are [architecture](docs/ARCHITECTURE.md), [website behavior](docs/WEBSITE.md), [files](docs/FILES.md), [HTTP API](docs/API.md), [function responsibilities](docs/FUNCTIONS.md), [administration](docs/ADMIN.md), [recommendations](docs/RECOMMENDATIONS.md), [subscriptions](docs/SUBSCRIPTIONS.md), [download recovery](docs/DOWNLOAD_RECOVERY.md), and [implementation limits](docs/IMPLEMENTATION.md). The generated [function inventory](docs/Muify_Function_Reference.md) provides a compact symbol index.
 
 ## Stack
 

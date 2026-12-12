@@ -42,8 +42,11 @@ This is the project source. Installed trees (`.venv`, `frontend/node_modules`) a
 | `subscription_models.py` | Membership, request, event, and notice tables |
 | `routes.py` | Listener API under `/api` |
 | `admin_api.py` | Admin API under `/api/admin` |
+| `jam.py` | Live collaborative Jam rooms over REST + WebSockets (`/api/jam`) |
 | `subscription_api.py` | Member and admin membership routes |
 | `library.py` | Library, queue, playlist, favourite, and stats rules |
+| `recommend.py` | Personalized server-side recommendation engine (multi-seed Home, session-aware queue, time-decayed Markov, collaborative filtering, acoustic similarity, MMR diversity, YTMusic radio) |
+| `audio_features.py` | Pure-stdlib + `ffmpeg` 8-float acoustic vector extraction and cosine similarity |
 | `search.py` | Local search and cached YouTube Music search |
 | `youtube.py` | yt-dlp download, remux, transcode, thumbnail save |
 | `conversions.py` | Cross-worker slot for ffmpeg work |
@@ -90,6 +93,8 @@ Function-level notes for each of these are in [FUNCTIONS.md](FUNCTIONS.md).
 | `src/cache.ts` | Query cache |
 | `src/useCachedQuery.ts` | React hook over that cache |
 | `src/player.ts` | Playback store |
+| `src/jam.ts` | Live Jam WebSocket store and playback sync |
+| `src/jamBridge.ts` | Lightweight bridge connecting `player.ts` transport controls to active Jam sessions |
 | `src/offline.ts` | Device copies of songs |
 | `src/premium.ts` | Access checks and menu placement |
 | `src/types.ts` | Shared TypeScript types |
@@ -108,6 +113,7 @@ Function-level notes for each of these are in [FUNCTIONS.md](FUNCTIONS.md).
 | `src/pages/Library.tsx` | Library and favourites |
 | `src/pages/Search.tsx` | Explore and search |
 | `src/pages/Downloads.tsx` | Server download queue |
+| `src/pages/Jam.tsx` | Live collaborative Jam room UI (`/jam` and `/jam/:code`) |
 | `src/pages/More.tsx` | Album, artist, playlist, now playing, queue, stats, settings, profile |
 | `src/pages/Admin.tsx` | Administration panels |
 | `src/pages/Subscribers.tsx` | Subscriber table and membership actions |

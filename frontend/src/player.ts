@@ -4,6 +4,7 @@ import { api, isConnectionError } from './api'
 import { invalidate } from './cache'
 import { deviceAudioUrl } from './offline'
 import { useSession } from './session'
+import { getJamBridge } from './jamBridge'
 import type { Job, Track } from './types'
 
 export type RepeatMode = 'off' | 'all' | 'one'
@@ -1203,9 +1204,26 @@ export const usePlayer = create<PlayerState>()(persist((set, get) => ({
       }
     })
   },
-  playSong: (track) => playSong(track),
-  playTracks: (tracks, start = 0) => playSong(tracks, start),
+  playSong: (track) => {
+    const jamBridge = getJamBridge()
+    if (jamBridge?.isActive() && !jamBridge.isApplyingRemote() && jamBridge.onPlayTracks([track], 0)) {
+      return Promise.resolve()
+    }
+    return playSong(track)
+  },
+  playTracks: (tracks, start = 0) => {
+    const jamBridge = getJamBridge()
+    if (jamBridge?.isActive() && !jamBridge.isApplyingRemote() && jamBridge.onPlayTracks(tracks, start)) {
+      return Promise.resolve()
+    }
+    return playSong(tracks, start)
+  },
   toggle: () => {
+    const jamBridge = getJamBridge()
+    if (jamBridge?.isActive() && !jamBridge.isApplyingRemote()) {
+      const state = get()
+      if (jamBridge.onToggle(state.playing, Math.round((audio?.currentTime ?? state.currentTime) * 1000))) return
+    }
     if (!audio) return
     if (recoveryRequest || (wantPlayback && get().waiting && audio.error)) { pausePlayback(); return }
     if (!audio.src) {
@@ -1233,6 +1251,8 @@ export const usePlayer = create<PlayerState>()(persist((set, get) => ({
     }
   },
   next: () => {
+    const jamBridge = getJamBridge()
+    if (jamBridge?.isActive() && !jamBridge.isApplyingRemote() && jamBridge.onNext()) return
     const state = get()
     if (!state.queue.length) return
     endedArmed = false
@@ -1258,6 +1278,8 @@ export const usePlayer = create<PlayerState>()(persist((set, get) => ({
     if (!playNow(nextIndex, true, source)) void load(nextIndex, true, 0, source)
   },
   previous: () => {
+    const jamBridge = getJamBridge()
+    if (jamBridge?.isActive() && !jamBridge.isApplyingRemote() && jamBridge.onPrevious()) return
     const state = get()
     if (audio && audio.currentTime > 3) {
       audio.currentTime = 0
@@ -1278,6 +1300,8 @@ export const usePlayer = create<PlayerState>()(persist((set, get) => ({
     })
   },
   seek: (seconds) => {
+    const jamBridge = getJamBridge()
+    if (jamBridge?.isActive() && !jamBridge.isApplyingRemote() && jamBridge.onSeek(Math.round(seconds * 1000))) return
     if (!audio || !Number.isFinite(seconds)) return
     const element = audio
     const duration = Number.isFinite(element.duration) && element.duration > 0 ? element.duration : get().duration

@@ -13,6 +13,7 @@ These documents are the maintained project documentation. They describe the infr
 ## Topic notes
 
 - [ADMIN.md](ADMIN.md) — roles, settings, backups, security, and verification.
+- [RECOMMENDATIONS.md](RECOMMENDATIONS.md) — personalized recommendation engine, acoustic vectors, session context, and multi-seed Home feed.
 - [SUBSCRIPTIONS.md](SUBSCRIPTIONS.md) — Premium requests, grants, expiration, and migration.
 - [DOWNLOAD_RECOVERY.md](DOWNLOAD_RECOVERY.md) — how a locked database used to stall the queue, and how the worker recovers.
 - [IMPLEMENTATION.md](IMPLEMENTATION.md) — implemented behavior and the limits that are still real.

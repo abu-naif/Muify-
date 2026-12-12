@@ -16,7 +16,7 @@ COLUMNS = {
            'quotas': "TEXT NOT NULL DEFAULT '{}'"},
  'jobs': {'priority': 'INTEGER NOT NULL DEFAULT 0', 'download_speed': 'FLOAT NOT NULL DEFAULT 0', 'eta_seconds': 'FLOAT NOT NULL DEFAULT 0'},
  'tracks': {'genre': "TEXT NOT NULL DEFAULT ''", 'hidden': 'INTEGER NOT NULL DEFAULT 0',
-            'featured': 'INTEGER NOT NULL DEFAULT 0'},
+            'featured': 'INTEGER NOT NULL DEFAULT 0', 'audio_features': "TEXT NOT NULL DEFAULT ''"},
 }
 
 def migrate(engine):

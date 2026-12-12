@@ -64,6 +64,7 @@ class Track(Base):
     mime: Mapped[str] = mapped_column(String, nullable=False, default='')
     size: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     status: Mapped[str] = mapped_column(String, nullable=False, default='missing', index=True)
+    audio_features: Mapped[str] = mapped_column(Text, nullable=False, default='', server_default='')
     created_at: Mapped[float] = mapped_column(Float, nullable=False)
 
 

@@ -7,6 +7,7 @@ import {
   Library,
   ListMusic,
   Plus,
+  Radio,
   Search,
   X,
 } from 'lucide-react'
@@ -15,6 +16,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate, type Location } from '
 import { api } from '../api'
 import { invalidate, prefetch, query as revalidate } from '../cache'
 import { isKeptPath, keyboardOpen, pageQueries, searchHref } from '../nav'
+import { useJam } from '../jam'
 import { usePlayer } from '../player'
 import { Home as HomePage } from '../pages/Home'
 import { useSession } from '../session'
@@ -39,6 +41,7 @@ export function Shell() {
   const location = useLocation()
   const navigate = useNavigate()
   const user = useSession((state) => state.user)
+  const jamRoom = useJam((state) => state.room)
   const playlistQuery = useCachedQuery<{ playlists: Playlist[] }>(user ? '/api/playlists' : null)
   const policyQuery = useCachedQuery<{ announcement: string }>(user ? '/api/playback-settings' : null)
   const historyQuery = useCachedQuery<{ history: HistoryEvent[] }>(user ? '/api/history' : null)
@@ -227,6 +230,11 @@ export function Shell() {
             <NavLink to="/favourites" className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm ${isActive ? 'text-gold' : 'text-mist hover:text-paper'}`}>
               <Heart size={16} /> Favourites
             </NavLink>
+            <NavLink to={jamRoom ? `/jam/${jamRoom.code}` : '/jam'} className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm ${isActive || jamRoom ? 'text-gold' : 'text-mist hover:text-paper'}`}>
+              <Radio size={16} className={jamRoom ? 'text-accent' : ''} />
+              <span>{jamRoom ? `Jam · ${jamRoom.code}` : 'Start a Jam'}</span>
+              {jamRoom && <span className="ml-auto rounded-full bg-accent/20 px-2 text-xs text-gold">{jamRoom.participantCount}</span>}
+            </NavLink>
             {playlists.map((playlist) => (
               <NavLink key={playlist.id} to={`/playlist/${playlist.id}`} className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm ${isActive ? 'text-gold' : 'text-mist hover:text-paper'}`}>
                 <ListMusic size={16} />
@@ -257,6 +265,10 @@ export function Shell() {
                   <Mark className="h-8 w-8 shrink-0" /> <span className="truncate">Muify</span>
                 </Link>
                 <div className="ml-auto flex shrink-0 items-center gap-2">
+                  <Link to={jamRoom ? `/jam/${jamRoom.code}` : '/jam'} className={`inline-flex h-11 items-center gap-1.5 rounded-full px-3 text-xs font-medium ${jamRoom ? 'bg-accent/20 text-gold' : 'bg-white/5 text-mist hover:text-paper'}`} aria-label="Jam session">
+                    <Radio size={16} className={jamRoom ? 'text-accent' : ''} />
+                    <span className="hidden sm:inline">{jamRoom ? `Jam (${jamRoom.participantCount})` : 'Jam'}</span>
+                  </Link>
                   <button type="button" className="grid h-11 w-11 place-items-center rounded-full bg-white/5 text-mist hover:text-paper" aria-label="Search" onClick={() => openSearch()}>
                     <Search size={18} />
                   </button>

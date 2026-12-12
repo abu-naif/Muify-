@@ -682,6 +682,28 @@ def _note_taste(db: Session, user_id: str, track_id: str, liked: bool) -> None:
         return
 
 
+@router.get('/recommendations/home')
+def recommendations_home(
+    limit: int = 20,
+    exclude: str = '',
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    """Multi-seed personalized Home feed blending recent mood, rediscoveries, and taste clusters."""
+    from .recommend import RecommendError, recommend_home
+    if limit < 1 or limit > 20:
+        raise http_error(400, 'Limit must be between 1 and 20.')
+    try:
+        return recommend_home(
+            db,
+            user.id,
+            exclude=_exclude_ids(exclude),
+            limit=limit,
+        )
+    except RecommendError as exc:
+        raise http_error(exc.status, str(exc)) from exc
+
+
 @router.get('/recommendations/next')
 def recommendations_next(
     trackId: str = '',
