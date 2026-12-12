@@ -19,7 +19,7 @@ async function showNotice(revision: string) {
   localStorage.setItem(SEEN, revision)
   const registration = await navigator.serviceWorker?.ready
   if (!registration) return
-  await registration.showNotification('Muify updated', {
+  await registration.showNotification('Reso updated', {
     body: 'Tap to open the latest version.',
     tag: 'muify-update',
     icon: '/icons/icon-192.png',
@@ -126,18 +126,18 @@ export function UpdateBar() {
   if (ready) {
     return (
       <div className="fixed inset-x-3 top-[max(0.75rem,env(safe-area-inset-top))] z-50 flex items-center gap-3 rounded-2xl border border-white/10 bg-side px-4 py-3 shadow-lift">
-        <p className="min-w-0 flex-1 text-sm">A new Muify version is ready.</p>
-        <button type="button" className="h-11 shrink-0 rounded-full bg-accent px-4 text-sm font-semibold text-black" onClick={reloadApp}>Update</button>
+        <p className="min-w-0 flex-1 text-sm">A new Reso version is ready.</p>
+        <button type="button" className="h-11 shrink-0 rounded-full bg-accent px-4 text-sm font-semibold text-white" onClick={reloadApp}>Update</button>
       </div>
     )
   }
   if (!ask) return null
   return (
     <div className="fixed inset-x-3 top-[max(0.75rem,env(safe-area-inset-top))] z-50 rounded-2xl border border-white/10 bg-side px-4 py-3 shadow-lift">
-      <p className="text-sm">Get a notice on this phone whenever Muify updates.</p>
+      <p className="text-sm">Get a notice on this phone whenever Reso updates.</p>
       <div className="mt-3 grid grid-cols-2 gap-2">
         <button type="button" className="h-11 rounded-2xl bg-white/5 text-sm" onClick={() => { localStorage.setItem(NOTICE, 'later'); setAsk(false) }}>Not now</button>
-        <button type="button" className="h-11 rounded-2xl bg-accent text-sm font-semibold text-black" onClick={() => void allow()}>Allow</button>
+        <button type="button" className="h-11 rounded-2xl bg-accent text-sm font-semibold text-white" onClick={() => void allow()}>Allow</button>
       </div>
     </div>
   )

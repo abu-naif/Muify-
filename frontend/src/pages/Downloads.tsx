@@ -74,7 +74,7 @@ export function DownloadsPage() {
               key={item.id}
               type="button"
               aria-pressed={active}
-              className={`flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl px-3 text-sm font-medium ${active ? 'bg-accent text-black' : 'bg-white/5 text-mist'}`}
+              className={`flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl px-3 text-sm font-medium ${active ? 'bg-accent text-white' : 'bg-white/5 text-mist'}`}
               onClick={() => setTab(item.id)}
             >
               <Icon size={16} className="shrink-0" />
@@ -108,7 +108,7 @@ export function DownloadsPage() {
                   <button type="button" className="min-h-11 rounded-full bg-white/5 px-3 text-sm" onClick={() => void api(`/api/downloads/${job.id}`, { method: 'DELETE' }).then(refresh)}>Cancel</button>
                 )}
                 {(job.status === 'failed' || job.status === 'cancelled') && (
-                  <button type="button" className="min-h-11 rounded-full bg-accent px-3 text-sm font-semibold text-black" onClick={() => void api(`/api/downloads/${job.id}/retry`, { method: 'POST' }).then(refresh)}>Retry</button>
+                  <button type="button" className="min-h-11 rounded-full bg-accent px-3 text-sm font-semibold text-white" onClick={() => void api(`/api/downloads/${job.id}/retry`, { method: 'POST' }).then(refresh)}>Retry</button>
                 )}
               </div>
             </div>

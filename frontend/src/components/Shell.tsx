@@ -207,7 +207,7 @@ export function Shell() {
         <aside className="hidden w-64 shrink-0 flex-col bg-side lg:flex">
           <Link to="/" className="flex items-center gap-2 px-5 pb-2 pt-5 text-xl font-semibold tracking-tight">
             <Mark />
-            Muify
+            Reso
           </Link>
           <nav className="mt-4 space-y-1 px-3">
             {links.map((link) => (
@@ -215,7 +215,7 @@ export function Shell() {
                 key={link.to}
                 to={link.to}
                 end={link.end}
-                className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm ${isActive ? 'bg-accent font-semibold text-black' : 'text-mist hover:bg-white/5 hover:text-paper'}`}
+                className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm ${isActive ? 'bg-accent font-semibold text-white' : 'text-mist hover:bg-white/5 hover:text-paper'}`}
               >
                 <link.icon size={18} />
                 {link.label}
@@ -262,7 +262,7 @@ export function Shell() {
             <>
               <header className="app-header flex min-w-0 items-center gap-2">
                 <Link to="/" className="flex min-w-0 items-center gap-2 font-semibold lg:hidden">
-                  <Mark className="h-8 w-8 shrink-0" /> <span className="truncate">Muify</span>
+                  <Mark className="h-8 w-8 shrink-0" /> <span className="truncate">Reso</span>
                 </Link>
                 <div className="ml-auto flex shrink-0 items-center gap-2">
                   <Link to={jamRoom ? `/jam/${jamRoom.code}` : '/jam'} className={`inline-flex h-11 items-center gap-1.5 rounded-full px-3 text-xs font-medium ${jamRoom ? 'bg-accent/20 text-gold' : 'bg-white/5 text-mist hover:text-paper'}`} aria-label="Jam session">
@@ -352,7 +352,7 @@ export function Shell() {
               Name
               <input value={name} onChange={(event) => setName(event.target.value)} required maxLength={80} className="mt-2 h-12 w-full rounded-2xl border border-white/10 bg-black/20 px-4 outline-none focus:border-accent" />
             </label>
-            <button type="submit" className="mt-4 h-12 w-full rounded-full bg-accent font-semibold text-black">Create</button>
+            <button type="submit" className="mt-4 h-12 w-full rounded-full bg-accent font-semibold text-white">Create</button>
           </form>
         </div>
       )}
@@ -379,7 +379,7 @@ function BottomNav({ count }: { count: number }) {
           <link.icon size={20} />
           {link.label}
           {link.to === '/downloads' && count > 0 && (
-            <span className="absolute right-[22%] top-2 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] font-semibold text-black">{count}</span>
+            <span className="absolute right-[22%] top-2 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] font-semibold text-white">{count}</span>
           )}
         </NavLink>
       ))}

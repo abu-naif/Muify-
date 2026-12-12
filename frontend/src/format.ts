@@ -35,7 +35,7 @@ export function formatHours(seconds: number): string {
   return `${hours.toFixed(hours >= 10 ? 0 : 1)} hours`
 }
 
-const SWATCHES = ['#FF2E93', '#C91E73', '#FF7BC0', '#7D2257', '#47122D', '#5B256B']
+const SWATCHES = ['#B31072', '#8E0C5A', '#E85AA8', '#7D2257', '#47122D', '#5B256B']
 
 // swatch: frontend state, API, or UI behavior for this part of Muify.
 export function swatch(seed: string): string {

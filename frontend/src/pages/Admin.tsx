@@ -67,7 +67,7 @@ const gbToBytes = (gb: number, minimum: number, maximum: number) => {
 const limitSections: { title: string; subtitle: string; keys: string[] }[] = [
   {
     title: 'Songs & Storage (GB)',
-    subtitle: 'Control how many songs and how much disk space (up to 200 GB) Muify can use.',
+    subtitle: 'Control how many songs and how much disk space (up to 200 GB) Reso can use.',
     keys: ['max_tracks', 'storage_bytes', 'reserve_bytes', 'temporary_bytes', 'song_bytes', 'storage_warning', 'storage_critical', 'cleanup_enabled'],
   },
   {
@@ -121,15 +121,15 @@ export function AdminPage() {
     <div className="admin-workspace">
       {drawer && <button className="admin-scrim" aria-label="Close navigation" onClick={() => setDrawer(false)} />}
       <aside className={`admin-sidebar ${drawer ? 'open' : ''}`}>
-        <Link to="/" className="admin-brand"><span><Music2 size={22} /></span>Muify <small>CONTROL CENTRE</small></Link>
+        <Link to="/" className="admin-brand"><span><Music2 size={22} /></span>Reso <small>CONTROL CENTRE</small></Link>
         <div className="admin-nav-label">WORKSPACE <button aria-label="Close navigation" onClick={() => setDrawer(false)}><X size={17} /></button></div>
         <nav>{sections.map((name, i) => <NavLink key={name} to={`/admin/${slugs[i]}`} onClick={() => setDrawer(false)} className={({ isActive }) => isActive || (section === 'overview' && i === 0) ? 'active' : ''}><span className="admin-nav-number">{String(i + 1).padStart(2, '0')}</span>{name}</NavLink>)}</nav>
         <Link className="admin-return" to="/"><ArrowLeft size={16} /> Back to music</Link>
         <div className="admin-account"><Shield size={18} /><div>{user.displayName}<small>Administrator</small></div></div>
       </aside>
       <main className="admin-main">
-        <header className="admin-top"><button className="admin-menu" aria-label="Open navigation" onClick={() => setDrawer(true)}><Menu /></button><span>Workspace <ChevronRight size={13} /> <strong>{title}</strong></span><Link to="/admin/notifications" aria-label="Notifications"><span className="relative inline-flex"><Bell size={18} />{Boolean(notificationCounts?.unread) && <span className="absolute -right-3 -top-3 rounded-full bg-accent px-1.5 text-[9px] font-semibold text-black">{notificationCounts?.unread}</span>}</span></Link><span className="admin-avatar">{user.displayName.slice(0, 1)}</span></header>
-        <div className="admin-content"><div className="admin-heading"><div><p className="admin-eyebrow">MUIFY ADMINISTRATION</p><h1>{title}</h1><p>Keep your music and your server in tune.</p></div><span className="admin-badge"><i /> Connected to your server</span></div>
+        <header className="admin-top"><button className="admin-menu" aria-label="Open navigation" onClick={() => setDrawer(true)}><Menu /></button><span>Workspace <ChevronRight size={13} /> <strong>{title}</strong></span><Link to="/admin/notifications" aria-label="Notifications"><span className="relative inline-flex"><Bell size={18} />{Boolean(notificationCounts?.unread) && <span className="absolute -right-3 -top-3 rounded-full bg-accent px-1.5 text-[9px] font-semibold text-white">{notificationCounts?.unread}</span>}</span></Link><span className="admin-avatar">{user.displayName.slice(0, 1)}</span></header>
+        <div className="admin-content"><div className="admin-heading"><div><p className="admin-eyebrow">RESO ADMINISTRATION</p><h1>{title}</h1><p>Keep your music and your server in tune.</p></div><span className="admin-badge"><i /> Connected to your server</span></div>
           {working && <div className="admin-notice" role="status">Applying changes…</div>}
           {(section === 'overview' || section === 'health') && <Overview healthOnly={section === 'health'} />}
           {(section === 'analytics' || section === 'overview') && <Analytics compact={section === 'overview'} />}
@@ -143,7 +143,7 @@ export function AdminPage() {
           {section === 'maintenance' && <StorageActions {...ctx} />}
           {section === 'security' && <TwoFactor {...ctx} />}
         </div>
-        <footer className="admin-footer">Muify control centre <span>Private music. Your server.</span></footer>
+        <footer className="admin-footer">Reso control centre <span>Private music. Your server.</span></footer>
       </main>
     </div>
     <PlayerBar /><div className="admin-mobile-player"><MiniPlayer /></div>
@@ -403,7 +403,7 @@ function TwoFactor({ run, revision }: Context) {
     if (result.secret) setSecret(result.secret)
     else { setSecret(''); setCode(''); setPassword(''); await refresh() }
   }
-  return <Panel title="Your two-factor authentication"><div className="admin-form"><p className="admin-muted">Status: {data?.enabled ? 'Enabled' : 'Not enabled'}. Use a TOTP authenticator app. If your authenticator is lost, recovery requires the local administrator command.</p><label>Current password<input type="password" value={password} autoComplete="current-password" onChange={e => setPassword(e.target.value)} /></label>{secret && <div className="admin-notice">Enter this setup key in your authenticator under Muify. This enrollment expires in 10 minutes.<br /><code>{secret}</code></div>}{(secret || data?.enabled) && <label>Authenticator code<input value={code} inputMode="numeric" autoComplete="one-time-code" maxLength={6} onChange={e => setCode(e.target.value)} /></label>}<div className="admin-actions">{data?.enabled ? <button onClick={() => void run(() => action('disable'))}>Disable two-factor authentication</button> : secret ? <button className="primary" onClick={() => void run(() => action('enable'))}>Verify & enable</button> : <button className="primary" onClick={() => void run(() => action('setup'))}>Set up two-factor authentication</button>}</div></div></Panel>
+  return <Panel title="Your two-factor authentication"><div className="admin-form"><p className="admin-muted">Status: {data?.enabled ? 'Enabled' : 'Not enabled'}. Use a TOTP authenticator app. If your authenticator is lost, recovery requires the local administrator command.</p><label>Current password<input type="password" value={password} autoComplete="current-password" onChange={e => setPassword(e.target.value)} /></label>{secret && <div className="admin-notice">Enter this setup key in your authenticator under Reso. This enrollment expires in 10 minutes.<br /><code>{secret}</code></div>}{(secret || data?.enabled) && <label>Authenticator code<input value={code} inputMode="numeric" autoComplete="one-time-code" maxLength={6} onChange={e => setCode(e.target.value)} /></label>}<div className="admin-actions">{data?.enabled ? <button onClick={() => void run(() => action('disable'))}>Disable two-factor authentication</button> : secret ? <button className="primary" onClick={() => void run(() => action('enable'))}>Verify & enable</button> : <button className="primary" onClick={() => void run(() => action('setup'))}>Set up two-factor authentication</button>}</div></div></Panel>
 }
 
 function AudioScan({ run, revision }: Context) {

@@ -8,12 +8,13 @@ import type { SearchHit, Track } from '../types'
 
 export function Mark({ className = 'h-9 w-9' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 48 48" className={className} aria-hidden="true">
-      <rect width="48" height="48" rx="14" fill="#1E1122" />
-      {[14, 20, 26, 32].map((x, index) => {
-        const height = [16, 24, 18, 26][index]
-        return <rect key={x} x={x} y={(48 - height) / 2} width="3.2" height={height} rx="1.6" fill="#FF2E93" />
-      })}
+    <svg viewBox="0 0 512 512" className={className} aria-hidden="true">
+      <rect width="512" height="512" rx="116" fill="#B31072" />
+      <rect x="134" y="114" width="48" height="284" rx="4" fill="#FFFFFF" />
+      <rect x="204" y="114" width="114" height="44" rx="4" fill="#FFFFFF" />
+      <rect x="204" y="182" width="144" height="44" rx="4" fill="#F4C7E1" />
+      <rect x="204" y="250" width="108" height="44" rx="4" fill="#FFFFFF" />
+      <polygon points="212,294 264,294 366,398 312,398" fill="#FFFFFF" />
     </svg>
   )
 }
@@ -176,7 +177,7 @@ export function Pill({ children, onClick, active = false, className = '' }: { ch
     <button
       type="button"
       onClick={onClick}
-      className={`min-h-11 rounded-full px-3 text-sm font-medium ${active ? 'bg-accent text-black' : 'bg-white/5 text-mist hover:text-paper'} ${className}`}
+      className={`min-h-11 rounded-full px-3 text-sm font-medium ${active ? 'bg-accent text-white' : 'bg-white/5 text-mist hover:text-paper'} ${className}`}
     >
       {children}
     </button>

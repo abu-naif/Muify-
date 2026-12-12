@@ -42,9 +42,9 @@ export function Welcome() {
       <div className="w-full max-w-md text-center">
         <Mark className="mx-auto h-16 w-16" />
         <p className="mt-6 text-sm uppercase tracking-[0.22em] text-gold">Self-hosted music</p>
-        <h1 className="mt-3 text-5xl font-semibold tracking-tight">Muify</h1>
+        <h1 className="mt-3 text-5xl font-semibold tracking-tight">Reso</h1>
         <p className="mt-4 text-mist">Search, keep, and play your music on this server. Desktop and Android use the same library.</p>
-        <Link to="/login" className="mt-8 flex h-12 items-center justify-center rounded-full bg-accent font-semibold text-black">Sign in</Link>
+        <Link to="/login" className="mt-8 flex h-12 items-center justify-center rounded-full bg-accent font-semibold text-white">Sign in</Link>
         {config.registrationEnabled && (
           <Link to="/signup" className="mt-3 flex h-12 items-center justify-center rounded-full border border-white/10 font-medium">Create account</Link>
         )}
@@ -104,7 +104,7 @@ export function Auth({ mode }: { mode: 'login' | 'signup' }) {
           <Mark className="mx-auto h-12 w-12" />
           <h1 className="mt-4 text-3xl font-semibold">Sign-up disabled</h1>
           <p className="mt-2 text-sm text-mist">New account registration is currently disabled by the administrator.</p>
-          <Link to="/login" className="mt-6 flex h-12 items-center justify-center rounded-full bg-accent font-semibold text-black">Sign in</Link>
+          <Link to="/login" className="mt-6 flex h-12 items-center justify-center rounded-full bg-accent font-semibold text-white">Sign in</Link>
         </div>
       </main>
     )
@@ -120,7 +120,7 @@ export function Auth({ mode }: { mode: 'login' | 'signup' }) {
             ? 'Sign in to your music on this server.'
             : config.firstUser
               ? 'The first account created on this server becomes the administrator.'
-              : 'A private shelf on this Muify server.'}
+              : 'A private shelf on this Reso server.'}
         </p>
         <div className="mt-6 space-y-3">
           {mode === 'signup' && (
@@ -135,7 +135,7 @@ export function Auth({ mode }: { mode: 'login' | 'signup' }) {
           <Field label="Password" value={password} onChange={setPassword} type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} />
         </div>
         {error && <p className="mt-3 text-sm text-gold" role="alert">{error}</p>}
-        <button type="submit" disabled={busy} className="mt-5 h-12 w-full rounded-full bg-accent font-semibold text-black disabled:opacity-60">
+        <button type="submit" disabled={busy} className="mt-5 h-12 w-full rounded-full bg-accent font-semibold text-white disabled:opacity-60">
           {busy ? 'Please wait…' : mode === 'login' ? 'Sign in' : 'Create account'}
         </button>
         {(mode === 'signup' || config.registrationEnabled) && (

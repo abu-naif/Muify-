@@ -146,7 +146,7 @@ export function JamPage() {
               type="button"
               disabled={busy}
               onClick={() => void handleStart()}
-              className="mt-6 inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-accent px-6 font-semibold text-black disabled:opacity-50"
+              className="mt-6 inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-accent px-6 font-semibold text-white disabled:opacity-50"
             >
               <Radio size={18} />
               {busy ? 'Starting…' : 'Start a Jam'}

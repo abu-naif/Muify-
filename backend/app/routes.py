@@ -97,7 +97,7 @@ def subscription_access(request: Request, db: Session = Depends(get_db)):
     if user is None and request.url.path.startswith(('/api/stream/','/api/artwork/')):
         user_id = verify_audio_token(request.url.path.rsplit('/',1)[-1],request.query_params.get('t',''))
         user = db.get(User,user_id) if user_id else None
-    if user is None: raise http_error(401,'Sign in to use Muify.')
+    if user is None: raise http_error(401,'Sign in to use Reso.')
     from .subscriptions import require_access
     request_mark(request, "membership_started")
     require_access(db,user)

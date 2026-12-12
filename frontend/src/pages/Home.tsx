@@ -14,8 +14,8 @@ export function Home() {
     return (
       <Empty
         title={`${data.greeting}.`}
-        body="Search for a song and Muify will keep it on this server. The next play uses the stored copy."
-        action={<Link to="/search" className="inline-flex h-12 items-center rounded-full bg-accent px-6 font-semibold text-black">Search songs</Link>}
+        body="Search for a song and Reso will keep it on this server. The next play uses the stored copy."
+        action={<Link to="/search" className="inline-flex h-12 items-center rounded-full bg-accent px-6 font-semibold text-white">Search songs</Link>}
       />
     )
   }
@@ -32,7 +32,7 @@ export function Home() {
           <p className="mt-2 text-mist">{data.hero.subtitle}</p>
           <button
             type="button"
-            className="mt-6 inline-flex h-12 items-center gap-2 rounded-full bg-accent px-5 font-semibold text-black"
+            className="mt-6 inline-flex h-12 items-center gap-2 rounded-full bg-accent px-5 font-semibold text-white"
             onClick={() => void usePlayer.getState().playTracks(data.hero?.tracks || [], 0)}
           >
             <Play size={18} /> Play
@@ -78,7 +78,7 @@ export function Home() {
               <Stat label="Likes" value={String(data.stats.likes)} />
               <Stat label="Songs" value={String(data.stats.tracks)} />
             </div>
-            <p className="mt-3 text-sm text-mist">{formatHours(data.stats.listenedSeconds)} heard in this version of Muify.</p>
+            <p className="mt-3 text-sm text-mist">{formatHours(data.stats.listenedSeconds)} heard in this version of Reso.</p>
             <Link to="/stats" className="mt-3 inline-flex text-sm text-gold">Statistics</Link>
           </article>
           <article className="min-w-0 rounded-[2rem] bg-raised p-5">
@@ -89,7 +89,7 @@ export function Home() {
             <p className="mt-2 text-sm text-mist">
               Songs already on the server stream when you press play. {formatBytes(data.storage.musicBytes)} stored · {formatBytes(data.storage.diskFree)} free
             </p>
-            <Link to="/downloads" className="mt-4 inline-flex h-11 items-center rounded-full bg-accent px-4 text-sm font-semibold text-black">Open queue</Link>
+            <Link to="/downloads" className="mt-4 inline-flex h-11 items-center rounded-full bg-accent px-4 text-sm font-semibold text-white">Open queue</Link>
           </article>
         </div>
       </section>

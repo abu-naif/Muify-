@@ -1,7 +1,7 @@
 {
-  "id": "/muify",
-  "name": "Muify",
-  "short_name": "Muify",
+  "id": "/reso",
+  "name": "Reso",
+  "short_name": "Reso",
   "description": "Private self-hosted music for desktop and Android.",
   "lang": "en",
   "start_url": "/?app=muify",

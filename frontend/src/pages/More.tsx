@@ -126,7 +126,7 @@ function Collection({
           <h1 className="break-words text-3xl font-semibold sm:text-5xl">{title}</h1>
           <p className="mt-1 text-mist">{subtitle}</p>
           {tracks.length > 0 && (
-            <button type="button" className="mt-4 inline-flex h-12 items-center gap-2 rounded-full bg-accent px-5 font-semibold text-black" onClick={() => void usePlayer.getState().playTracks(tracks, 0)}>
+            <button type="button" className="mt-4 inline-flex h-12 items-center gap-2 rounded-full bg-accent px-5 font-semibold text-white" onClick={() => void usePlayer.getState().playTracks(tracks, 0)}>
               <Play size={18} /> Play all
             </button>
           )}
@@ -361,7 +361,7 @@ export function NowPlaying() {
         <>
       <SheetHandle close={close} />
       <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35 }}>
-        <Artwork src={track?.artworkUrl} title={track?.title || 'Muify'} className="mx-auto mt-2 aspect-square h-auto w-full max-w-md rounded-[2rem]" />
+        <Artwork src={track?.artworkUrl} title={track?.title || 'Reso'} className="mx-auto mt-2 aspect-square h-auto w-full max-w-md rounded-[2rem]" />
       </motion.div>
       <div className="mt-6 flex items-start justify-between gap-3">
         <div className="min-w-0">
@@ -405,7 +405,7 @@ export function NowPlaying() {
       <div className="mt-4 flex items-center justify-center gap-3">
         <Round label="Shuffle" onClick={() => usePlayer.getState().toggleShuffle()}><Shuffle className={shuffle ? 'text-accent' : ''} /></Round>
         <Round label="Previous" onClick={() => usePlayer.getState().previous()}><SkipBack /></Round>
-        <button type="button" className="grid h-16 w-16 place-items-center rounded-full bg-accent text-black" aria-label={playing ? 'Pause' : 'Play'} onClick={() => usePlayer.getState().toggle()}>
+        <button type="button" className="grid h-16 w-16 place-items-center rounded-full bg-accent text-white" aria-label={playing ? 'Pause' : 'Play'} onClick={() => usePlayer.getState().toggle()}>
           {playing && !waiting ? <Pause size={28} /> : <Play size={28} className="translate-x-0.5" />}
         </button>
         <Round label="Next" onClick={() => usePlayer.getState().next()}><SkipForward /></Round>
@@ -613,7 +613,7 @@ export function SettingsPage() {
           <span className="block font-medium text-paper">Download when you press play</span>
           <span className="text-sm text-mist">Songs already stored play immediately.</span>
         </span>
-        <input type="checkbox" checked={auto} onChange={(event) => setAuto(event.target.checked)} className="h-5 w-5 accent-[#FF2E93]" />
+        <input type="checkbox" checked={auto} onChange={(event) => setAuto(event.target.checked)} className="h-5 w-5 accent-[#B31072]" />
       </label>
       {info && (
         <div className="rounded-2xl bg-card p-4 text-sm text-mist">
@@ -625,15 +625,15 @@ export function SettingsPage() {
       <section className="rounded-2xl bg-card p-4">
         <h2 className="font-medium text-paper">Check for update</h2>
         <p className="mt-2 text-sm text-mist">Version {info?.build || '…'}{running ? ` · ${running}` : ''}</p>
-        <p className="mt-1 text-sm text-mist">Refresh loads the newest Muify on this device.</p>
+        <p className="mt-1 text-sm text-mist">Refresh loads the newest Reso on this device.</p>
         {updateNote && <p className="mt-2 text-sm text-gold">{updateNote}</p>}
         <div className="mt-3 grid gap-2">
           <button type="button" className="h-12 rounded-2xl bg-white/5 font-medium" disabled={checking} onClick={() => void checkUpdate()}>{checking ? 'Checking…' : 'Check for update'}</button>
-          <button type="button" className="h-12 rounded-2xl bg-accent font-semibold text-black" onClick={reloadApp}>Refresh</button>
+          <button type="button" className="h-12 rounded-2xl bg-accent font-semibold text-white" onClick={reloadApp}>Refresh</button>
         </div>
       </section>
       {message && <p className="text-sm text-gold">{message}</p>}
-      <button type="submit" className="h-12 w-full rounded-full bg-accent font-semibold text-black">Save</button>
+      <button type="submit" className="h-12 w-full rounded-full bg-accent font-semibold text-white">Save</button>
       <Link to="/profile" className="block text-center text-sm text-gold">Profile</Link>
     </form>
   )
@@ -649,7 +649,7 @@ export function ProfilePage() {
   return (
     <div className="mx-auto max-w-lg space-y-4">
       <div className="rounded-[2rem] bg-card p-6 text-center">
-        <div className="mx-auto grid h-20 w-20 place-items-center rounded-full bg-accent text-3xl font-semibold text-black">{(user?.displayName || 'M').slice(0, 1).toUpperCase()}</div>
+        <div className="mx-auto grid h-20 w-20 place-items-center rounded-full bg-accent text-3xl font-semibold text-white">{(user?.displayName || 'M').slice(0, 1).toUpperCase()}</div>
         <h1 className="mt-3 text-2xl font-semibold">{user?.displayName}</h1>
         <p className="text-mist">@{user?.username}</p>
         <PremiumBadge className="mt-3" />
@@ -665,10 +665,10 @@ export function ProfilePage() {
         <button type="button" className="h-12 w-full rounded-full bg-[#47122D] font-semibold" onClick={() => setConfirm(true)}>Log out</button>
       ) : (
         <div className="rounded-3xl bg-side p-4">
-          <p>Log out of Muify on this browser?</p>
+          <p>Log out of Reso on this browser?</p>
           <div className="mt-3 flex gap-2">
             <button type="button" className="h-11 flex-1 rounded-full bg-white/5" onClick={() => setConfirm(false)}>Stay</button>
-            <button type="button" className="h-11 flex-1 rounded-full bg-accent font-semibold text-black" onClick={() => void logout().then(() => navigate('/welcome'))}>Log out</button>
+            <button type="button" className="h-11 flex-1 rounded-full bg-accent font-semibold text-white" onClick={() => void logout().then(() => navigate('/welcome'))}>Log out</button>
           </div>
         </div>
       )}

@@ -87,6 +87,57 @@ def edit_account(payload:dict,user=Depends(require_user),db=Depends(get_db)):
     from .routes import _user_payload
     return {'user':_user_payload(user,db)}
 
+@router.post('/account/password')
+def change_password(payload:dict,user=Depends(require_user),db=Depends(get_db)):
+    """Verify current password and update the authenticated user's password."""
+    from .security import hash_password, verify_password
+    current=str(payload.get('currentPassword') or '')
+    new_pw=str(payload.get('newPassword') or '')
+    if not current or not verify_password(current, user.password_hash):
+        raise HTTPException(400,'Current password is incorrect.')
+    if len(new_pw)<8 or len(new_pw)>200:
+        raise HTTPException(400,'Use a new password of at least 8 characters.')
+    user.password_hash=hash_password(new_pw)
+    audit(db,user.username,'account.password_change',user.id)
+    return {'ok':True}
+
+@router.post('/account/avatar')
+def upload_avatar(payload:dict,user=Depends(require_user),db=Depends(get_db)):
+    """Save a base64-encoded profile image for the authenticated user."""
+    import base64
+    from .config import get_settings
+    from .routes import _user_payload
+    raw_b64=str(payload.get('imageBase64') or '').strip()
+    if ',' in raw_b64:
+        raw_b64=raw_b64.split(',',1)[1]
+    if not raw_b64:
+        raise HTTPException(400,'No image data provided.')
+    try:
+        data=base64.b64decode(raw_b64, validate=True)
+    except Exception as error:
+        raise HTTPException(400,'Invalid image encoding.') from error
+    if not data or len(data)>3*1024*1024:
+        raise HTTPException(400,'Profile picture must be under 3 MB.')
+    target_dir=get_settings().artwork_dir
+    target_dir.mkdir(parents=True, exist_ok=True)
+    path=target_dir / f'avatar_{user.id}.jpg'
+    path.write_bytes(data)
+    user.avatar_url=f'/api/account/avatar/{user.id}?v={int(time.time())}'
+    audit(db,user.username,'account.avatar_update',user.id)
+    return {'user':_user_payload(user,db)}
+
+@router.get('/account/avatar/{user_id}')
+def get_avatar(user_id:str,user=Depends(require_user)):
+    """Serve a user's uploaded profile avatar."""
+    from fastapi.responses import FileResponse
+    from .config import get_settings
+    if len(user_id)!=32 or any(ch not in '0123456789abcdef' for ch in user_id):
+        raise HTTPException(404,'Avatar not found.')
+    path=get_settings().artwork_dir / f'avatar_{user_id}.jpg'
+    if not path.is_file():
+        raise HTTPException(404,'Avatar not found.')
+    return FileResponse(path, media_type='image/jpeg', headers={'Cache-Control':'private, no-store'})
+
 @admin_router.get('/subscribers')
 def subscribers(q:str=Query('',max_length=200),status:str='',sort:str='registered',direction:str='desc',offset:int=Query(0,ge=0),limit:int=Query(50,ge=1,le=100),db=Depends(get_db)):
     """Handle the `subscribers` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""

@@ -61,7 +61,7 @@ export function PlayerBar() {
   return (
     <footer className="hidden h-[92px] shrink-0 items-center gap-4 border-t border-white/10 bg-player px-4 lg:flex">
       <Link to="/now" state={{ background: here }} className="flex min-w-0 w-64 items-center gap-3">
-        <Artwork src={track?.artworkUrl} title={track?.title || pending?.title || 'Muify'} className="h-14 w-14" />
+        <Artwork src={track?.artworkUrl} title={track?.title || pending?.title || 'Reso'} className="h-14 w-14" />
         <span className="min-w-0">
           <span className="block truncate font-medium">{track?.title || pending?.title}</span>
           <span className="block truncate text-sm text-mist">{track?.artist || pending?.status}</span>
@@ -74,7 +74,7 @@ export function PlayerBar() {
             <Shuffle size={18} className={shuffle ? 'text-accent' : ''} />
           </IconButton>
           <IconButton label="Previous" onClick={() => usePlayer.getState().previous()}><SkipBack size={20} /></IconButton>
-          <button type="button" className="grid h-12 w-12 place-items-center rounded-full bg-accent text-black" aria-label={playing ? 'Pause' : 'Play'} onClick={() => usePlayer.getState().toggle()}>
+          <button type="button" className="grid h-12 w-12 place-items-center rounded-full bg-accent text-white" aria-label={playing ? 'Pause' : 'Play'} onClick={() => usePlayer.getState().toggle()}>
             {playing && !waiting ? <Pause size={22} /> : <Play size={22} className="translate-x-px" />}
           </button>
           <IconButton label="Next" onClick={() => usePlayer.getState().next()}><SkipForward size={20} /></IconButton>
@@ -121,14 +121,14 @@ export function MiniPlayer({ count = 0, docked = false }: { count?: number; dock
       </div>
       <div className="flex items-center gap-3 px-3 py-2">
         <Link to="/now" state={{ background: here }} className="flex min-w-0 flex-1 items-center gap-3">
-          <Artwork src={track?.artworkUrl} title={track?.title || 'Muify'} className="h-11 w-11" />
+          <Artwork src={track?.artworkUrl} title={track?.title || 'Reso'} className="h-11 w-11" />
           <span className="min-w-0">
             <span className="block truncate text-sm font-medium">{track?.title || pending?.title}</span>
             <span className="block truncate text-xs text-mist">{error || (pending ? `${pending.status} ${pending.progress}%` : waiting && playing ? 'Buffering…' : upNext ? `Up next · ${upNext.title}` : track?.artist)}</span>
           </span>
         </Link>
         {count > 0 && <Link to="/downloads" className="text-xs text-gold">{count}</Link>}
-        <button type="button" className="grid h-11 w-11 place-items-center rounded-full bg-accent text-black" aria-label={playing ? 'Pause' : 'Play'} onClick={() => usePlayer.getState().toggle()}>
+        <button type="button" className="grid h-11 w-11 place-items-center rounded-full bg-accent text-white" aria-label={playing ? 'Pause' : 'Play'} onClick={() => usePlayer.getState().toggle()}>
           {playing ? <Pause size={18} /> : <Play size={18} className="translate-x-px" />}
         </button>
       </div>

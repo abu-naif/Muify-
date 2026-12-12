@@ -55,7 +55,7 @@ export function App() {
       <div className="grid h-full place-items-center">
         <div className="text-center">
           <Mark className="mx-auto h-14 w-14" />
-          <p className="mt-3 text-mist">Opening Muify…</p>
+          <p className="mt-3 text-mist">Opening Reso…</p>
         </div>
       </div>
     )
