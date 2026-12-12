@@ -55,9 +55,12 @@ let socket: WebSocket | null = null
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 let clockOffsetMs = 0
+let hasClockSample = false
+let lastSyncSentAt = 0
 let applyingRemote = false
 let lastAppliedVersion = 0
 let intentionalClose = false
+let sessionGeneration = 0
 
 function wsUrl(code: string) {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -75,32 +78,57 @@ function clearTimers() {
   }
 }
 
-function closeSocket() {
+function closeSocket(sendLeave = false) {
   intentionalClose = true
   clearTimers()
   if (socket) {
+    const ws = socket
+    socket = null
+    if (sendLeave && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(JSON.stringify({ type: 'leave' }))
+      } catch {
+        // ignore
+      }
+    }
+    ws.onopen = null
+    ws.onmessage = null
+    ws.onclose = null
+    ws.onerror = null
     try {
-      socket.close(1000)
+      ws.close(1000)
     } catch {
       // ignore
     }
-    socket = null
   }
 }
 
-function trackIdentity(track: Track | undefined) {
-  if (!track) return ''
-  return track.id || track.videoId || track.title
+function updateClockOffset(serverTimeMs: number) {
+  if (!(serverTimeMs > 0)) return
+  const now = Date.now()
+  let sample = serverTimeMs - now
+  if (lastSyncSentAt > 0) {
+    const rtt = now - lastSyncSentAt
+    lastSyncSentAt = 0
+    if (rtt >= 0 && rtt < 2000) {
+      sample = serverTimeMs + rtt / 2 - now
+    }
+  }
+  if (!hasClockSample || Math.abs(sample - clockOffsetMs) > 5000) {
+    clockOffsetMs = sample
+    hasClockSample = true
+  } else {
+    clockOffsetMs = Math.round(clockOffsetMs * 0.75 + sample * 0.25)
+  }
 }
 
 function syncPlayerToRoom(room: JamRoom, serverTimeMs: number) {
-  if (serverTimeMs > 0) {
-    clockOffsetMs = serverTimeMs - Date.now()
-  }
+  if (intentionalClose || useJam.getState().room?.code !== room.code) return
+  updateClockOffset(serverTimeMs)
   if (room.version < lastAppliedVersion) return
+  const versionChanged = room.version !== lastAppliedVersion
   lastAppliedVersion = room.version
 
-  const player = usePlayer.getState()
   const targetTrack = room.queue[room.index]
   if (!targetTrack) return
 
@@ -108,53 +136,41 @@ function syncPlayerToRoom(room: JamRoom, serverTimeMs: number) {
   const elapsed = room.isPlaying ? Math.max(0, serverNow - room.updatedAtMs) : 0
   const targetSec = Math.max(0, (room.positionMs + elapsed) / 1000)
 
-  const currentTrack = player.queue[player.index]
-  const sameTrack = trackIdentity(currentTrack) === trackIdentity(targetTrack) && player.queue.length === room.queue.length
-
   applyingRemote = true
   try {
-    if (!sameTrack) {
-      void player.playTracks(room.queue, room.index).then(() => {
-        applyingRemote = true
-        try {
-          if (targetSec > 1.5) usePlayer.getState().seek(targetSec)
-          const nowPlaying = usePlayer.getState().playing
-          if (!room.isPlaying && nowPlaying) usePlayer.getState().toggle()
-        } finally {
-          applyingRemote = false
-        }
-      })
-    } else {
-      if (Math.abs(player.currentTime - targetSec) > 1.8) {
-        player.seek(targetSec)
-      }
-      if (room.isPlaying && !player.playing) {
-        player.toggle()
-      } else if (!room.isPlaying && player.playing) {
-        player.toggle()
-      }
-    }
+    usePlayer.getState().syncJam(room.queue, room.index, targetSec, room.isPlaying, versionChanged)
   } finally {
     applyingRemote = false
   }
 }
 
-function connectSocket(code: string) {
-  closeSocket()
+function connectSocket(code: string, gen: number) {
+  closeSocket(false)
+  if (gen !== sessionGeneration) return
   intentionalClose = false
   const ws = new WebSocket(wsUrl(code))
   socket = ws
 
   ws.onopen = () => {
+    if (gen !== sessionGeneration || socket !== ws || intentionalClose) {
+      try { ws.close(1000) } catch { /* ignore */ }
+      return
+    }
     useJam.setState({ connected: true, error: '' })
     heartbeatTimer = setInterval(() => {
+      if (gen !== sessionGeneration || socket !== ws || intentionalClose) {
+        clearTimers()
+        return
+      }
       if (ws.readyState === WebSocket.OPEN) {
+        lastSyncSentAt = Date.now()
         ws.send(JSON.stringify({ type: 'sync' }))
       }
     }, 10000)
   }
 
   ws.onmessage = (event) => {
+    if (gen !== sessionGeneration || socket !== ws || intentionalClose) return
     try {
       const msg = JSON.parse(String(event.data || '{}')) as {
         type?: string
@@ -163,14 +179,18 @@ function connectSocket(code: string) {
         message?: string
         reason?: string
       }
+      if (gen !== sessionGeneration || socket !== ws || intentionalClose) return
       if (msg.type === 'state' && msg.room) {
         useJam.setState({ room: msg.room, connected: true, error: '' })
         syncPlayerToRoom(msg.room, msg.serverTimeMs || Date.now())
       } else if (msg.type === 'error' && msg.message) {
         useJam.setState({ error: msg.message })
       } else if (msg.type === 'ended') {
-        closeSocket()
+        sessionGeneration += 1
+        closeSocket(false)
         lastAppliedVersion = 0
+        hasClockSample = false
+        lastSyncSentAt = 0
         useJam.setState({
           room: null,
           connected: false,
@@ -184,12 +204,17 @@ function connectSocket(code: string) {
   }
 
   ws.onclose = () => {
-    clearTimers()
-    if (socket === ws) socket = null
+    if (socket === ws) {
+      clearTimers()
+      socket = null
+    }
+    if (gen !== sessionGeneration || intentionalClose) return
     useJam.setState({ connected: false })
-    if (!intentionalClose && useJam.getState().room?.code === code) {
+    if (useJam.getState().room?.code === code) {
       reconnectTimer = setTimeout(() => {
-        if (useJam.getState().room?.code === code) connectSocket(code)
+        if (gen === sessionGeneration && !intentionalClose && useJam.getState().room?.code === code) {
+          connectSocket(code, gen)
+        }
       }, 2500)
     }
   }
@@ -214,6 +239,12 @@ export const useJam = create<JamState>((set, get) => ({
   },
 
   startJam: async () => {
+    const previousCode = get().room?.code
+    const gen = ++sessionGeneration
+    closeSocket(Boolean(previousCode))
+    if (previousCode) {
+      void api(`/api/jam/${encodeURIComponent(previousCode)}/leave`, { method: 'POST' }).catch(() => undefined)
+    }
     set({ busy: true, error: '', notice: '' })
     try {
       const player = usePlayer.getState()
@@ -228,11 +259,18 @@ export const useJam = create<JamState>((set, get) => ({
           client: 'web',
         }),
       })
+      if (gen !== sessionGeneration) {
+        void api(`/api/jam/${encodeURIComponent(data.room.code)}/leave`, { method: 'POST' }).catch(() => undefined)
+        return null
+      }
       lastAppliedVersion = 0
+      hasClockSample = false
+      lastSyncSentAt = 0
       set({ room: data.room, busy: false, notice: `Jam ${data.room.code} is live!` })
-      connectSocket(data.room.code)
+      connectSocket(data.room.code, gen)
       return data.room
     } catch (err) {
+      if (gen !== sessionGeneration) return null
       set({ busy: false, error: err instanceof Error ? err.message : 'Could not start Jam.' })
       return null
     }
@@ -245,15 +283,29 @@ export const useJam = create<JamState>((set, get) => ({
       return null
     }
     if (get().room?.code === code && get().connected) return get().room
+    const previousCode = get().room?.code
+    const gen = ++sessionGeneration
+    if (previousCode && previousCode !== code) {
+      closeSocket(true)
+      void api(`/api/jam/${encodeURIComponent(previousCode)}/leave`, { method: 'POST' }).catch(() => undefined)
+    }
     set({ busy: true, error: '', notice: '' })
     try {
       const data = await api<{ room: JamRoom; serverTimeMs: number }>(`/api/jam/${encodeURIComponent(code)}`)
+      if (gen !== sessionGeneration) {
+        void api(`/api/jam/${encodeURIComponent(code)}/leave`, { method: 'POST' }).catch(() => undefined)
+        return null
+      }
       lastAppliedVersion = 0
+      hasClockSample = false
+      lastSyncSentAt = 0
+      intentionalClose = false
       set({ room: data.room, busy: false, notice: `Joined Jam ${data.room.code}.` })
       syncPlayerToRoom(data.room, data.serverTimeMs)
-      connectSocket(data.room.code)
+      connectSocket(data.room.code, gen)
       return data.room
     } catch (err) {
+      if (gen !== sessionGeneration) return null
       set({ busy: false, error: err instanceof Error ? err.message : 'Jam session not found.' })
       return null
     }
@@ -261,9 +313,12 @@ export const useJam = create<JamState>((set, get) => ({
 
   leaveJam: async () => {
     const code = get().room?.code
-    closeSocket()
+    sessionGeneration += 1
+    closeSocket(true)
     lastAppliedVersion = 0
-    set({ room: null, connected: false, notice: 'Left the Jam.', error: '' })
+    hasClockSample = false
+    lastSyncSentAt = 0
+    set({ room: null, connected: false, busy: false, notice: 'Left the Jam.', error: '' })
     if (code) {
       await api(`/api/jam/${encodeURIComponent(code)}/leave`, { method: 'POST' }).catch(() => undefined)
     }
@@ -271,14 +326,17 @@ export const useJam = create<JamState>((set, get) => ({
 
   endJam: async () => {
     const code = get().room?.code
+    sessionGeneration += 1
     if (socket && socket.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ type: 'end' }))
     } else if (code) {
       await api(`/api/jam/${encodeURIComponent(code)}`, { method: 'DELETE' }).catch(() => undefined)
     }
-    closeSocket()
+    closeSocket(false)
     lastAppliedVersion = 0
-    set({ room: null, connected: false, notice: 'Jam session ended.', error: '' })
+    hasClockSample = false
+    lastSyncSentAt = 0
+    set({ room: null, connected: false, busy: false, notice: 'Jam session ended.', error: '' })
   },
 
   addTrack: (track) => {
@@ -374,5 +432,13 @@ setJamBridge({
       positionMs: 0,
       isPlaying: true,
     })
+  },
+  onTrackEnded: (index) => {
+    const room = useJam.getState().room
+    if (!room) return false
+    return useJam.getState().sendCommand({ type: 'track_ended', index })
+  },
+  onStop: () => {
+    if (useJam.getState().room) void useJam.getState().leaveJam()
   },
 })

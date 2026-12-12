@@ -97,6 +97,27 @@ class JamRoom:
     created_at: float = field(default_factory=time.time)
     last_activity: float = field(default_factory=time.time)
     participants: dict[str, Participant] = field(default_factory=dict)
+    _stream_tokens: dict[tuple[str, str], tuple[str, float]] = field(default_factory=dict, repr=False)
+
+    def _audio_token_for(self, track_id: str, user_id: str) -> str:
+        """Return a stable signed audio token for (user_id, track_id) within this Jam room."""
+        key = (user_id, track_id)
+        now = time.time()
+        cached = self._stream_tokens.get(key)
+        if cached is not None and cached[1] - now > 3600:
+            return cached[0]
+        token = make_audio_token(track_id, user_id)
+        try:
+            expires_at = float(token.split('.', 1)[0])
+        except (ValueError, IndexError):
+            expires_at = now + 3600
+        self._stream_tokens[key] = (token, expires_at)
+        return token
+
+    def clear_tokens_for(self, user_id: str) -> None:
+        stale = [key for key in self._stream_tokens if key[0] == user_id]
+        for key in stale:
+            self._stream_tokens.pop(key, None)
 
     def current_position_ms(self, now_ms: int | None = None) -> int:
         now = now_ms if now_ms is not None else _now_ms()
@@ -133,14 +154,14 @@ class JamRoom:
             artwork_url = item.get('artworkUrl')
             status = item.get('status') or ('ready' if tid else 'external')
             if row is not None and row.status == 'ready' and row.file_name:
-                stream_url = f'/api/stream/{row.id}?t={make_audio_token(row.id, user_id)}'
+                stream_url = f'/api/stream/{row.id}?t={self._audio_token_for(row.id, user_id)}'
                 status = 'ready'
                 if row.artwork_path and safe_file_name(row.artwork_path):
                     artwork_url = f'/api/artwork/{row.id}'
                 elif row.thumbnail_url:
                     artwork_url = allowed_image_url(row.thumbnail_url) or artwork_url
             elif tid and status == 'ready':
-                stream_url = f'/api/stream/{tid}?t={make_audio_token(tid, user_id)}'
+                stream_url = f'/api/stream/{tid}?t={self._audio_token_for(tid, user_id)}'
             serialized_queue.append({
                 'id': tid,
                 'videoId': item.get('videoId') or (row.video_id if row else ''),
@@ -275,6 +296,28 @@ class JamManager:
             if member:
                 member.sockets.discard(ws)
 
+    async def remove_participant(self, code: str, room: JamRoom, user_id: str) -> bool:
+        """Remove a participant, close their sockets, transfer host if needed, and broadcast."""
+        removed = room.participants.pop(user_id, None)
+        room.clear_tokens_for(user_id)
+        if removed:
+            for ws in list(removed.sockets):
+                try:
+                    await ws.close(code=1000)
+                except Exception:
+                    pass
+            removed.sockets.clear()
+        if not room.participants:
+            self.remove_room(code)
+            return True
+        if room.host_id == user_id:
+            next_host = sorted(room.participants.values(), key=lambda p: p.joined_at)[0]
+            room.host_id = next_host.user_id
+            room.host_name = next_host.display_name
+        room.touch()
+        await self.broadcast_state(room)
+        return False
+
     async def broadcast_ended(self, room: JamRoom, reason: str = 'Host ended the Jam.') -> None:
         sockets = [ws for member in list(room.participants.values()) for ws in list(member.sockets)]
         for ws in sockets:
@@ -369,24 +412,8 @@ async def leave_jam(code: str, user: User = Depends(_require_jam_user)):
     room = manager.get(normalized)
     if room is None:
         return {'ok': True}
-    removed = room.participants.pop(user.id, None)
-    if removed:
-        for ws in list(removed.sockets):
-            try:
-                await ws.close(code=1000)
-            except Exception:
-                pass
-        removed.sockets.clear()
-    if not room.participants:
-        manager.remove_room(normalized)
-        return {'ok': True, 'ended': True}
-    if room.host_id == user.id:
-        next_host = sorted(room.participants.values(), key=lambda p: p.joined_at)[0]
-        room.host_id = next_host.user_id
-        room.host_name = next_host.display_name
-    room.touch()
-    await manager.broadcast_state(room)
-    return {'ok': True, 'ended': False}
+    ended = await manager.remove_participant(normalized, room, user.id)
+    return {'ok': True, 'ended': ended}
 
 
 @router.delete('/{code}')
@@ -450,6 +477,37 @@ async def jam_websocket(websocket: WebSocket, code: str, client: str = 'web'):
                         'room': room.serialize_for(user.id, db),
                         'serverTimeMs': _now_ms(),
                     })
+                continue
+
+            if action == 'leave':
+                member.sockets.discard(websocket)
+                await manager.remove_participant(normalized, room, user.id)
+                try:
+                    await websocket.close(code=1000)
+                except Exception:
+                    pass
+                return
+
+            if action == 'track_ended':
+                try:
+                    finished_idx = int(message.get('index', -1))
+                except (TypeError, ValueError):
+                    continue
+                if room.is_playing and room.queue and finished_idx == room.index:
+                    now_ms = _now_ms()
+                    dur_ms = int(float(room.queue[room.index].get('duration') or 0) * 1000)
+                    near_end = dur_ms <= 0 or room.current_position_ms(now_ms) >= max(0, dur_ms - 5000)
+                    if room.can_control(user.id) or near_end:
+                        if room.index + 1 < len(room.queue):
+                            room.index += 1
+                            room.position_ms = 0
+                            room.is_playing = True
+                        else:
+                            room.position_ms = 0
+                            room.is_playing = False
+                        room.updated_at_ms = now_ms
+                        room.touch()
+                        await manager.broadcast_state(room)
                 continue
 
             if action == 'end':
@@ -567,15 +625,6 @@ async def jam_websocket(websocket: WebSocket, code: str, client: str = 'web'):
         log.debug('jam websocket closed with error for %s', normalized, exc_info=True)
     finally:
         member.sockets.discard(websocket)
-        if not member.sockets and normalized in manager._rooms:
+        if not member.sockets and room.participants.get(user.id) is member and normalized in manager._rooms:
             # Keep participant briefly only if they still have another open tab; otherwise remove
-            room.participants.pop(user.id, None)
-            if not room.participants:
-                manager.remove_room(normalized)
-            else:
-                if room.host_id == user.id:
-                    next_host = sorted(room.participants.values(), key=lambda p: p.joined_at)[0]
-                    room.host_id = next_host.user_id
-                    room.host_name = next_host.display_name
-                room.touch()
-                await manager.broadcast_state(room)
+            await manager.remove_participant(normalized, room, user.id)

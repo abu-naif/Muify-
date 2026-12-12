@@ -1,5 +1,5 @@
 import { Check, Copy, Crown, Link2, Lock, LogOut, Plus, Radio, Search, Smartphone, Trash2, Unlock, Users, Globe } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api'
 import { Artwork } from '../components/music'
@@ -29,12 +29,27 @@ export function JamPage() {
   const [query, setQuery] = useState('')
   const [searching, setSearching] = useState(false)
   const [results, setResults] = useState<Track[]>([])
+  const autoJoinedCode = useRef<string | null>(null)
 
   useEffect(() => {
-    if (routeCode && room?.code !== routeCode.toUpperCase()) {
-      void joinJam(routeCode)
+    const normalizedRoute = routeCode ? routeCode.replace(/[^A-Za-z0-9]/g, '').toUpperCase() : ''
+    if (!normalizedRoute) {
+      autoJoinedCode.current = null
+      return
     }
-  }, [routeCode, room?.code, joinJam])
+    if (room?.code === normalizedRoute) {
+      autoJoinedCode.current = normalizedRoute
+      return
+    }
+    if (autoJoinedCode.current !== normalizedRoute) {
+      autoJoinedCode.current = normalizedRoute
+      void joinJam(normalizedRoute)
+      return
+    }
+    if (!busy && !room) {
+      navigate('/jam', { replace: true })
+    }
+  }, [routeCode, room, busy, joinJam, navigate])
 
   useEffect(() => {
     const trimmed = query.trim()
@@ -87,13 +102,13 @@ export function JamPage() {
   }
 
   async function handleLeave() {
-    await leaveJam()
     navigate('/jam', { replace: true })
+    await leaveJam()
   }
 
   async function handleEnd() {
-    await endJam()
     navigate('/jam', { replace: true })
+    await endJam()
   }
 
   return (

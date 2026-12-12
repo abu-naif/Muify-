@@ -127,3 +127,80 @@ def test_jam_create_join_sync_and_collaborative_controls(client):
 
     # Room is cleaned up
     assert client.get(f'/api/jam/{code}').status_code == 404
+
+
+def test_jam_leave_removes_control_stable_stream_url_and_idempotent_track_ended(client):
+    from backend.app.jam import manager
+    manager.reset()
+
+    host = signup(client, 'jam_host2')
+    host_cookie = client.cookies.get('senak_session')
+    client.cookies.clear()
+    guest = signup(client, 'jam_guest2')
+    guest_cookie = client.cookies.get('senak_session')
+    client.cookies.clear()
+    client.cookies.set('senak_session', host_cookie)
+
+    t1 = {
+        'id': uuid.uuid4().hex,
+        'videoId': 'aaaaaaaaaaa',
+        'title': 'Song One',
+        'artist': 'Artist',
+        'album': 'Album',
+        'duration': 180,
+        'status': 'ready',
+    }
+    t2 = {
+        'id': uuid.uuid4().hex,
+        'videoId': 'bbbbbbbbbbb',
+        'title': 'Song Two',
+        'artist': 'Artist',
+        'album': 'Album',
+        'duration': 200,
+        'status': 'ready',
+    }
+    created = client.post('/api/jam', json={
+        'tracks': [t1, t2],
+        'index': 0,
+        'positionMs': 178000,
+        'isPlaying': True,
+        'guestsCanControl': False,
+        'client': 'web',
+    })
+    assert created.status_code == 200, created.text
+    code = created.json()['room']['code']
+
+    with client.websocket_connect(f'/api/jam/{code}/ws?client=web', headers={'cookie': f'senak_session={host_cookie}'}) as host_ws:
+        s1 = host_ws.receive_json()
+        url1 = s1['room']['queue'][0]['streamUrl']
+
+        # Repeated sync returns identical streamUrl (no token churn)
+        host_ws.send_json({'type': 'sync'})
+        s2 = host_ws.receive_json()
+        assert s2['room']['queue'][0]['streamUrl'] == url1
+
+        with client.websocket_connect(f'/api/jam/{code}/ws?client=web', headers={'cookie': f'senak_session={guest_cookie}'}) as guest_ws:
+            _ = guest_ws.receive_json()
+            _ = host_ws.receive_json()
+
+            # Both host and guest report track_ended for index 0 -> advances once to index 1
+            host_ws.send_json({'type': 'track_ended', 'index': 0})
+            h_adv = host_ws.receive_json()
+            g_adv = guest_ws.receive_json()
+            assert h_adv['room']['index'] == 1
+            assert g_adv['room']['index'] == 1
+
+            # Duplicate track_ended for index 0 is ignored (idempotent)
+            guest_ws.send_json({'type': 'track_ended', 'index': 0})
+            host_ws.send_json({'type': 'sync'})
+            h_sync = host_ws.receive_json()
+            assert h_sync['room']['index'] == 1
+
+            # Guest leaves via WebSocket leave action -> removed from participants immediately
+            guest_ws.send_json({'type': 'leave'})
+            host_after_leave = host_ws.receive_json()
+            assert host_after_leave['room']['participantCount'] == 1
+            assert [p['id'] for p in host_after_leave['room']['participants']] == [host['id']]
+
+    # Host cleans up room
+    assert client.delete(f'/api/jam/{code}').status_code == 200

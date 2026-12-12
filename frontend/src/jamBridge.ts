@@ -8,6 +8,8 @@ export type JamBridge = {
   onPrevious: () => boolean
   onSeek: (positionMs: number) => boolean
   onPlayTracks: (tracks: Track[], index: number) => boolean
+  onTrackEnded: (index: number) => boolean
+  onStop: () => void
 }
 
 let activeBridge: JamBridge | null = null

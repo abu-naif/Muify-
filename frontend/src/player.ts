@@ -28,6 +28,7 @@ type PlayerState = {
   bind: (element: HTMLAudioElement) => void
   playSong: (track: Track) => Promise<void>
   playTracks: (tracks: Track[], start?: number) => Promise<void>
+  syncJam: (tracks: Track[], index: number, positionSec: number, shouldPlay: boolean, versionChanged: boolean) => void
   toggle: () => void
   next: () => void
   previous: () => void
@@ -386,6 +387,7 @@ function dropSuggestions(keepIndex: number) {
 }
 
 function requestFill(mode: 'append' | 'topup'): Promise<void> {
+  if (getJamBridge()?.isActive()) return Promise.resolve()
   if (mode === 'append') {
     fillToken += 1
     emptyRecommendationKey = ''
@@ -404,7 +406,7 @@ function requestFill(mode: 'append' | 'topup'): Promise<void> {
 }
 
 async function executeFill(token: number, mode: 'append' | 'topup', seedKey: string) {
-  if (token !== fillToken) return
+  if (token !== fillToken || getJamBridge()?.isActive()) return
   const state = usePlayer.getState()
   const seed = state.queue[state.index]
   if (!seed || songKey(seed) !== seedKey) return
@@ -426,6 +428,10 @@ async function executeFill(token: number, mode: 'append' | 'topup', seedKey: str
 }
 
 async function continueFromRecommendation(element: HTMLAudioElement) {
+  if (getJamBridge()?.isActive()) {
+    stopAtEnd(element)
+    return
+  }
   const token = generation
   await requestFill('topup')
   if (token !== generation || audio !== element || !wantPlayback) return
@@ -892,6 +898,10 @@ function onEnded() {
   endedArmed = false
   const state = usePlayer.getState()
   if (!state.queue.length) return
+  const jamBridge = getJamBridge()
+  if (jamBridge?.isActive()) {
+    if (jamBridge.onTrackEnded(state.index)) return
+  }
   if (state.repeat === 'one') {
     const token = ++generation
     advancing = true
@@ -1218,6 +1228,156 @@ export const usePlayer = create<PlayerState>()(persist((set, get) => ({
     }
     return playSong(tracks, start)
   },
+  syncJam: (rawTracks, rawIndex, positionSec, shouldPlay, versionChanged) => {
+    cancelRecommendations()
+    const incoming = rawTracks
+      .filter((track) => track && (track.id || track.videoId || track.title))
+      .map(asManual)
+    if (!incoming.length) {
+      if (wantPlayback || (audio && !audio.paused)) pausePlayback()
+      set({ queue: [], index: 0, order: [], shuffle: false })
+      return
+    }
+    const clampedIndex = Math.min(Math.max(rawIndex, 0), incoming.length - 1)
+    const target = incoming[clampedIndex]
+    const state = get()
+    const current = state.queue[state.index]
+    const identity = (track: Track | undefined) => (track ? songKey(track) || track.title : '')
+    const sameActive = Boolean(current && target && identity(current) === identity(target))
+
+    if (sameActive && current) {
+      const preserveStream = Boolean(
+        current.streamUrl &&
+        (!audio?.src || audio.src === absoluteUrl(current.streamUrl)),
+      )
+      const nextQueue = incoming.map((item, idx) => (
+        idx === clampedIndex && preserveStream
+          ? { ...item, streamUrl: current.streamUrl, status: current.status || item.status }
+          : item
+      ))
+      const queueChanged =
+        state.queue.length !== nextQueue.length ||
+        state.index !== clampedIndex ||
+        state.shuffle ||
+        state.queue.some((item, idx) => (
+          identity(item) !== identity(nextQueue[idx]) ||
+          item.streamUrl !== nextQueue[idx]?.streamUrl
+        ))
+      if (queueChanged) {
+        set({
+          queue: nextQueue,
+          index: clampedIndex,
+          order: nextQueue.map((_, idx) => idx),
+          shuffle: false,
+        })
+      }
+
+      const safePos = Math.max(0, Number.isFinite(positionSec) ? positionSec : 0)
+      if (advancing || state.pending != null || (wantPlayback && !audio?.src && state.waiting)) {
+        if (!shouldPlay) {
+          pausePlayback()
+          set({ currentTime: safePos })
+        } else if (Math.abs((pendingSeek ?? state.currentTime) - safePos) > 2.5) {
+          pendingSeek = safePos
+          seekIntent = safePos
+        }
+        return
+      }
+
+      if (!shouldPlay) {
+        if (wantPlayback || (audio && !audio.paused)) pausePlayback()
+        if (audio && audio.readyState >= 1 && !audio.seeking) {
+          const dur = (Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : state.duration) || target.duration || 0
+          const clamped = dur > 0 ? clampSeek(safePos, dur) : safePos
+          if (Math.abs((audio.currentTime || 0) - clamped) > 0.5) {
+            try { audio.currentTime = clamped } catch { /* ignore */ }
+            set({ currentTime: clamped })
+          }
+        }
+        return
+      }
+
+      if (!audio) {
+        set({ currentTime: safePos })
+        return
+      }
+      if (!audio.src || !elementMatchesSelection(audio)) {
+        void load(clampedIndex, false, safePos, 'manual')
+        return
+      }
+
+      const dur = (Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : state.duration) || target.duration || 0
+      const clamped = dur > 0 ? clampSeek(safePos, dur) : safePos
+      const live = seekIntent ?? (audio.currentTime || 0)
+      const drift = Math.abs(live - clamped)
+      const threshold = audio.paused ? 0.5 : (versionChanged ? 1.35 : 3.5)
+      if (drift > threshold && (versionChanged || (!audio.seeking && seekIntent == null && !state.waiting && audio.readyState >= 3))) {
+        if (seekTimer) {
+          clearTimeout(seekTimer)
+          seekTimer = null
+        }
+        pendingSeek = null
+        seekIntent = clamped
+        set({ currentTime: clamped, error: '' })
+        try {
+          audio.currentTime = clamped
+        } catch {
+          pendingSeek = clamped
+        }
+      }
+      if (audio.paused) {
+        wantPlayback = true
+        set({ error: '' })
+        const token = generation
+        void audio.play().catch((error: unknown) => {
+          if (token !== generation || !wantPlayback) return
+          if (interrupted(error)) noteInterruption()
+          else scheduleRecovery()
+        })
+      }
+      return
+    }
+
+    recoveryReloads = 0
+    const order = incoming.map((_, idx) => idx)
+    const safePos = Math.max(0, Number.isFinite(positionSec) ? positionSec : 0)
+    if (!shouldPlay) {
+      wantPlayback = false
+      generation++
+      advancing = false
+      cancelRecovery()
+      if (audio) releaseSource(audio)
+      set({
+        queue: incoming,
+        index: clampedIndex,
+        order,
+        shuffle: false,
+        playing: false,
+        waiting: false,
+        pending: null,
+        error: '',
+        currentTime: safePos,
+        duration: target.duration || 0,
+        bufferedRanges: [],
+      })
+      publishSession(target, false, true, safePos)
+      return
+    }
+
+    set({
+      queue: incoming,
+      index: clampedIndex,
+      order,
+      shuffle: false,
+      error: '',
+      currentTime: safePos,
+      duration: target.duration || 0,
+      bufferedRanges: [],
+      waiting: true,
+      pending: null,
+    })
+    void load(clampedIndex, false, safePos, 'manual')
+  },
   toggle: () => {
     const jamBridge = getJamBridge()
     if (jamBridge?.isActive() && !jamBridge.isApplyingRemote()) {
@@ -1373,6 +1533,7 @@ export const usePlayer = create<PlayerState>()(persist((set, get) => ({
     }
   },
   stopForAccess: () => {
+    getJamBridge()?.onStop()
     generation++
     cancelRecommendations()
     cancelRecovery()
