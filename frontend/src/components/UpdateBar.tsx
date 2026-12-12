@@ -127,7 +127,7 @@ export function UpdateBar() {
     return (
       <div className="fixed inset-x-3 top-[max(0.75rem,env(safe-area-inset-top))] z-50 flex items-center gap-3 rounded-2xl border border-white/10 bg-side px-4 py-3 shadow-lift">
         <p className="min-w-0 flex-1 text-sm">A new Muify version is ready.</p>
-        <button type="button" className="h-11 shrink-0 rounded-full bg-accent px-4 text-sm font-semibold text-[#2A1208]" onClick={reloadApp}>Update</button>
+        <button type="button" className="h-11 shrink-0 rounded-full bg-accent px-4 text-sm font-semibold text-black" onClick={reloadApp}>Update</button>
       </div>
     )
   }
@@ -137,7 +137,7 @@ export function UpdateBar() {
       <p className="text-sm">Get a notice on this phone whenever Muify updates.</p>
       <div className="mt-3 grid grid-cols-2 gap-2">
         <button type="button" className="h-11 rounded-2xl bg-white/5 text-sm" onClick={() => { localStorage.setItem(NOTICE, 'later'); setAsk(false) }}>Not now</button>
-        <button type="button" className="h-11 rounded-2xl bg-accent text-sm font-semibold text-[#2A1208]" onClick={() => void allow()}>Allow</button>
+        <button type="button" className="h-11 rounded-2xl bg-accent text-sm font-semibold text-black" onClick={() => void allow()}>Allow</button>
       </div>
     </div>
   )

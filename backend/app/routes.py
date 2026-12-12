@@ -88,7 +88,7 @@ def visible_tracks(request: Request, db: Session = Depends(get_db)):
 
 def subscription_access(request: Request, db: Session = Depends(get_db)):
     """Handle the `subscription access` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
-    public = {'/api/signup','/api/login','/api/logout','/api/me','/api/health','/api/version','/api/updates','/api/push/key','/api/push/subscribe'}
+    public = {'/api/auth/config','/api/signup','/api/login','/api/logout','/api/me','/api/health','/api/version','/api/updates','/api/push/key','/api/push/subscribe'}
     if request.url.path in public:
         return
     request_mark(request, "subscription_auth_started")
@@ -182,7 +182,8 @@ def refresh_session_cookie(request: Request, response) -> None:
 def _user_payload(user: User, db: Session) -> dict:
     """Provide the internal `user payload` helper. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
     from .subscriptions import public_payload
-    return {'id': user.id, 'username': user.username, 'displayName': user.display_name, 'role': user.role, 'email': user.email, 'avatarUrl': user.avatar_url,
+    role = 'admin' if user.role in ('admin', 'superadmin') else user.role
+    return {'id': user.id, 'username': user.username, 'displayName': user.display_name, 'role': role, 'email': user.email, 'avatarUrl': user.avatar_url,
             'subscription': public_payload(db,user)}
 
 
@@ -302,11 +303,23 @@ def push_subscribe(payload: dict, user: User = Depends(require_user), db: Sessio
     return {'ok': True}
 
 
+@router.get('/auth/config')
+def auth_config(db: Session = Depends(get_db)):
+    """Return public sign-up and invitation settings for login/signup screens."""
+    from .admin_settings import value
+    first_user = (db.scalar(select(func.count()).select_from(User)) or 0) == 0
+    return {
+        'registrationEnabled': True if first_user else bool(value(db, 'registration_enabled')),
+        'invitationRequired': False if first_user else bool(value(db, 'invitation_only')),
+        'firstUser': first_user,
+    }
+
+
 @router.post('/signup')
 def signup(payload: dict, request: Request, db: Session = Depends(get_db)):
     """Handle the `signup` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
     from .admin_limits import registration
-    registration(db, str(payload.get('invitation') or ''))
+    is_first_user = registration(db, str(payload.get('invitation') or ''))
     username = normalize_username(str(payload.get('username') or ''))
     password = str(payload.get('password') or '')
     display = str(payload.get('displayName') or '').strip()
@@ -324,6 +337,7 @@ def signup(payload: dict, request: Request, db: Session = Depends(get_db)):
         username=username,
         display_name=display or username,
         password_hash=hash_password(password),
+        role='admin' if is_first_user else 'user',
         created_at=time.time(),
     )
     db.add(user)

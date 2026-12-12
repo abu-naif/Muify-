@@ -9,10 +9,10 @@ import type { SearchHit, Track } from '../types'
 export function Mark({ className = 'h-9 w-9' }: { className?: string }) {
   return (
     <svg viewBox="0 0 48 48" className={className} aria-hidden="true">
-      <rect width="48" height="48" rx="14" fill="#2A182C" />
+      <rect width="48" height="48" rx="14" fill="#1E1122" />
       {[14, 20, 26, 32].map((x, index) => {
         const height = [16, 24, 18, 26][index]
-        return <rect key={x} x={x} y={(48 - height) / 2} width="3.2" height={height} rx="1.6" fill="#FF941F" />
+        return <rect key={x} x={x} y={(48 - height) / 2} width="3.2" height={height} rx="1.6" fill="#FF2E93" />
       })}
     </svg>
   )
@@ -31,8 +31,8 @@ export function Artwork({
   if (!src || failed) {
     return (
       <div
-        className={`${className} grid shrink-0 place-items-center rounded-2xl text-sm font-semibold text-[#2A1208]`}
-        style={{ background: `linear-gradient(145deg, ${swatch(title)}, #210F20)` }}
+        className={`${className} grid shrink-0 place-items-center rounded-2xl text-sm font-semibold text-white`}
+        style={{ background: `linear-gradient(145deg, ${swatch(title)}, #0B0810)` }}
         aria-hidden="true"
       >
         {title.slice(0, 1).toUpperCase()}
@@ -176,7 +176,7 @@ export function Pill({ children, onClick, active = false, className = '' }: { ch
     <button
       type="button"
       onClick={onClick}
-      className={`min-h-11 rounded-full px-3 text-sm font-medium ${active ? 'bg-accent text-[#2A1208]' : 'bg-white/5 text-mist hover:text-paper'} ${className}`}
+      className={`min-h-11 rounded-full px-3 text-sm font-medium ${active ? 'bg-accent text-black' : 'bg-white/5 text-mist hover:text-paper'} ${className}`}
     >
       {children}
     </button>

@@ -48,5 +48,6 @@ def migrate(engine):
             conn.execute(text('CREATE UNIQUE INDEX IF NOT EXISTS uq_alert_subscription_request ON admin_alerts(request_id) WHERE request_id IS NOT NULL'))
         if inspect(engine).has_table('users'):
             conn.execute(text('CREATE INDEX IF NOT EXISTS ix_users_email ON users(email)'))
+            conn.execute(text("UPDATE users SET role = 'admin' WHERE role = 'superadmin'"))
         if inspect(engine).has_table('jobs'):
             conn.execute(text('CREATE INDEX IF NOT EXISTS ix_jobs_created ON jobs(created_at)'))

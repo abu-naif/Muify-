@@ -5,7 +5,7 @@ import { UpdateBar } from './components/UpdateBar'
 import { Mark } from './components/music'
 import { Auth, Welcome } from './pages/Auth'
 import { Home } from './pages/Home'
-import { AccountPage, SubscriptionPage, SubscriptionMonitor } from './components/Premium'
+import { AccountPage } from './components/Premium'
 import { musicAccess } from './premium'
 
 // AdminPage: frontend state, API, or UI behavior for this part of Muify.
@@ -74,7 +74,6 @@ function Routed() {
   return (
     <>
       <AudioEngine />
-      <SubscriptionMonitor />
       <UpdateBar />
       <Routes location={playerOverPage ? background : location}>
         <Route path="/welcome" element={<Welcome />} />
@@ -82,9 +81,8 @@ function Routed() {
         <Route path="/signup" element={<Auth mode="signup" />} />
         <Route element={<RequireAuth />}>
           <Route path="admin/:section?" element={<Suspense fallback={<div className="p-8 text-mist">Opening administration…</div>}><AdminPage /></Suspense>} />
-          <Route path="subscription" element={<SubscriptionPage />} />
+          <Route path="subscription" element={<Navigate to="/" replace />} />
           <Route path="account" element={<AccountPage />} />
-          <Route element={<RequirePremium />}>
           <Route element={<Shell />}>
             <Route index element={<Home />} />
             <Route path="explore" element={<Explore />} />
@@ -103,7 +101,6 @@ function Routed() {
             <Route path="artist/:name" element={<ArtistPage />} />
             <Route path="now" element={<NowPlaying />} />
           </Route>
-          </Route>
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
@@ -121,14 +118,6 @@ function RequireAuth() {
   // user: frontend state, API, or UI behavior for this part of Muify.
   const user = useSession((state) => state.user)
   if (!user) return <Navigate to="/welcome" replace />
-  return <Outlet />
-}
-
-// RequirePremium: frontend state, API, or UI behavior for this part of Muify.
-function RequirePremium() {
-  // user: frontend state, API, or UI behavior for this part of Muify.
-  const user = useSession(s => s.user)
-  if (!musicAccess(user)) return <Navigate to="/subscription" replace />
   return <Outlet />
 }
 

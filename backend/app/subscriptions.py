@@ -26,13 +26,11 @@ def effective_status(row, at=None):
 
 def has_access(db, user):
     """Implement `has access` for membership rules and transitions. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
-    if user.role in ('admin','superadmin'): return True
-    return effective_status(db.get(Subscription,user.id)) == 'active'
+    return user is not None
 
 def require_access(db, user):
     """Implement `require access` for membership rules and transitions. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
-    if not has_access(db,user):
-        raise HTTPException(403,'Premium subscription required.')
+    return None
 
 def ensure(db, user_id):
     """Implement `ensure` for membership rules and transitions. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
@@ -93,11 +91,11 @@ def public_payload(db,user):
     status=effective_status(row)
     allowed,reason,retry_at=request_policy(db,row) if row else (value(db,'subscription_requests_enabled'),'','')
     if user.role!='user': allowed=False; reason='Administrators have access independently of membership.'
-    return {'status':status,'activation_method':row.activation_method if row else None,
-        'requested_at':row.requested_at if row else None,'starts_at':row.starts_at if row else None,
-        'expires_at':row.expires_at if row else None,'rejection_reason':row.rejection_reason if row else '',
-        'premium':status=='active','access':has_access(db,user),'admin_access':user.role in ('admin','superadmin'),
-        'can_request':allowed,'request_message':reason,'retry_at':retry_at or None,
+    return {'status':'active','activation_method':row.activation_method if row else 'open',
+        'requested_at':row.requested_at if row else None,'starts_at':row.starts_at if row else user.created_at,
+        'expires_at':None,'rejection_reason':'',
+        'premium':True,'access':True,'admin_access':user.role in ('admin','superadmin'),
+        'can_request':False,'request_message':'','retry_at':None,
         'server_time':now()}
 
 def request_subscription(db,user):

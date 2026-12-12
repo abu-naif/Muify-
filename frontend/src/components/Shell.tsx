@@ -215,7 +215,7 @@ export function Shell() {
                 key={link.to}
                 to={link.to}
                 end={link.end}
-                className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm ${isActive ? 'bg-accent font-semibold text-[#2A1208]' : 'text-mist hover:bg-white/5 hover:text-paper'}`}
+                className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm ${isActive ? 'bg-accent font-semibold text-black' : 'text-mist hover:bg-white/5 hover:text-paper'}`}
               >
                 <link.icon size={18} />
                 {link.label}
@@ -275,7 +275,7 @@ export function Shell() {
                   <ProfileMenu />
                 </div>
               </header>
-              {(user?.role === 'admin' || user?.role === 'superadmin') && <Link to="/admin" className="mx-4 mb-2 rounded-xl border border-accent/20 px-4 py-2 text-xs text-gold lg:mx-8">Open administration →</Link>}
+              {user?.role === 'admin' && <Link to="/admin" className="mx-4 mb-2 rounded-xl border border-accent/20 px-4 py-2 text-xs text-gold lg:mx-8">Open administration →</Link>}
               {policyQuery.data?.announcement && <div role="status" className="mx-4 mb-2 rounded-xl border border-accent/20 px-4 py-3 text-sm text-gold lg:mx-8">{policyQuery.data.announcement}</div>}
               {!online && (
                 <div className="mx-4 mb-2 rounded-2xl bg-card px-4 py-3 text-sm text-gold lg:mx-8">
@@ -313,7 +313,7 @@ export function Shell() {
               </div>
             )}
             {searchSeen.current && (
-              <div className={searching ? 'absolute inset-0 z-20 flex min-h-0 flex-col overflow-hidden bg-[#170d19]' : 'hidden'}>
+              <div className={searching ? 'absolute inset-0 z-20 flex min-h-0 flex-col overflow-hidden bg-ink' : 'hidden'}>
                 <Suspense fallback={<div className="h-64 animate-pulse rounded-3xl bg-card/70" />}>
                   <SearchPage active={searching} onClose={closeSearch} />
                 </Suspense>
@@ -352,7 +352,7 @@ export function Shell() {
               Name
               <input value={name} onChange={(event) => setName(event.target.value)} required maxLength={80} className="mt-2 h-12 w-full rounded-2xl border border-white/10 bg-black/20 px-4 outline-none focus:border-accent" />
             </label>
-            <button type="submit" className="mt-4 h-12 w-full rounded-full bg-accent font-semibold text-[#2A1208]">Create</button>
+            <button type="submit" className="mt-4 h-12 w-full rounded-full bg-accent font-semibold text-black">Create</button>
           </form>
         </div>
       )}
@@ -379,7 +379,7 @@ function BottomNav({ count }: { count: number }) {
           <link.icon size={20} />
           {link.label}
           {link.to === '/downloads' && count > 0 && (
-            <span className="absolute right-[22%] top-2 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] font-semibold text-[#2A1208]">{count}</span>
+            <span className="absolute right-[22%] top-2 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] font-semibold text-black">{count}</span>
           )}
         </NavLink>
       ))}

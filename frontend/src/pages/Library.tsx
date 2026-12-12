@@ -31,7 +31,7 @@ export function LibraryPage() {
       </div>
       {tab === 'Songs' && (
         tracks.length ? tracks.map((track, index) => <TrackRow key={track.id} track={track} tracks={tracks} index={index} showAlbum />) : (
-          <Empty title="No songs yet" body="Search for something and it will be kept here." action={<Link to="/search" className="inline-flex h-12 items-center rounded-full bg-accent px-5 font-semibold text-[#2A1208]">Search</Link>} />
+          <Empty title="No songs yet" body="Search for something and it will be kept here." action={<Link to="/search" className="inline-flex h-12 items-center rounded-full bg-accent px-5 font-semibold text-black">Search</Link>} />
         )
       )}
       {tab === 'Playlists' && (

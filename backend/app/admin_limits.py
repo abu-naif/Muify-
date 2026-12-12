@@ -28,16 +28,21 @@ def registration(db, invitation=''):
     import hashlib
     from .admin_models import Invitation
     lock(db)
+    existing_users = db.scalar(select(func.count()).select_from(User)) or 0
+    if existing_users == 0:
+        return True
     if not value(db, 'registration_enabled') or value(db, 'maintenance'):
         raise HTTPException(403, 'Registration is currently closed.')
     maximum = value(db, 'max_users')
-    if maximum and db.scalar(select(func.count()).select_from(User)) >= maximum:
+    if maximum and existing_users >= maximum:
         raise HTTPException(409, 'Registered user limit reached.')
     if value(db, 'invitation_only'):
-        row = db.get(Invitation, hashlib.sha256(invitation.encode()).hexdigest())
+        code = (invitation or '').strip()
+        row = db.get(Invitation, hashlib.sha256(code.encode()).hexdigest()) if code else None
         if not row or row.revoked or row.used_at or row.expires_at <= time.time():
             raise HTTPException(403, 'A valid invitation is required.')
         row.used_at = time.time()
+    return False
 
 def import_admission(db, user, payload):
     """Implement `import admission` for operational limits. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""

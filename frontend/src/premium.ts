@@ -1,19 +1,11 @@
 import type { User, Subscription } from './types'
-// musicAccess: frontend state, API, or UI behavior for this part of Muify.
-export function musicAccess(user: User | null, at = Date.now() / 1000): boolean {
-  if (!user) return false
-  if (user.role === 'admin' || user.role === 'superadmin') return true
-  const s = user.subscription
-  return Boolean(s && s.status === 'active' && (s.expires_at == null || s.expires_at > at))
+// musicAccess: all signed-in users have full music access.
+export function musicAccess(user: User | null, _at = Date.now() / 1000): boolean {
+  return Boolean(user)
 }
-// premiumMember: frontend state, API, or UI behavior for this part of Muify.
-export function premiumMember(user: User | null): boolean {
-  if (!user) return false
-  // Administrators reach the player without a membership row. The profile
-  // label follows that access, while listener accounts still need an active term.
-  if (user.role === 'admin' || user.role === 'superadmin') return true
-  const s = user.subscription
-  return Boolean(s && s.status === 'active' && (s.expires_at == null || s.expires_at > Date.now() / 1000))
+// premiumMember: premium badges/gating are removed.
+export function premiumMember(_user: User | null): boolean {
+  return false
 }
 
 export type MenuBox = { top: number; left: number; width: number; maxHeight: number }

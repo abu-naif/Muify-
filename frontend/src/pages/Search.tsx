@@ -146,7 +146,7 @@ export function SearchPage({ onClose, active = true }: { onClose?: () => void; a
   }
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-[#170d19]">
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-ink">
       <div className="app-header flex items-center gap-2">
         <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white/5 text-paper" aria-label="Close search" onClick={close}>
           <ChevronLeft size={22} />

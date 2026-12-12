@@ -15,7 +15,7 @@ export function Home() {
       <Empty
         title={`${data.greeting}.`}
         body="Search for a song and Muify will keep it on this server. The next play uses the stored copy."
-        action={<Link to="/search" className="inline-flex h-12 items-center rounded-full bg-accent px-6 font-semibold text-[#2A1208]">Search songs</Link>}
+        action={<Link to="/search" className="inline-flex h-12 items-center rounded-full bg-accent px-6 font-semibold text-black">Search songs</Link>}
       />
     )
   }
@@ -26,13 +26,13 @@ export function Home() {
         <h1 className="break-words text-3xl font-semibold tracking-tight sm:text-4xl">{data.name}</h1>
       </div>
       <section className="grid min-w-0 gap-4 xl:grid-cols-[1.3fr_1fr]">
-        <article className="relative min-h-[220px] min-w-0 overflow-hidden rounded-[2rem] bg-card p-5 shadow-lift sm:min-h-[280px] sm:p-7">
+        <article className="relative min-h-[220px] min-w-0 overflow-hidden rounded-[2rem] border border-white/5 bg-hero p-5 shadow-lift sm:min-h-[280px] sm:p-7">
           <p className="text-xs uppercase tracking-[0.18em] text-gold">{data.hero.kicker}</p>
           <h2 className="mt-3 max-w-full break-words text-3xl font-semibold leading-tight sm:max-w-lg sm:text-4xl">{data.hero.title}</h2>
           <p className="mt-2 text-mist">{data.hero.subtitle}</p>
           <button
             type="button"
-            className="mt-6 inline-flex h-12 items-center gap-2 rounded-full bg-accent px-5 font-semibold text-[#2A1208]"
+            className="mt-6 inline-flex h-12 items-center gap-2 rounded-full bg-accent px-5 font-semibold text-black"
             onClick={() => void usePlayer.getState().playTracks(data.hero?.tracks || [], 0)}
           >
             <Play size={18} /> Play
@@ -89,7 +89,7 @@ export function Home() {
             <p className="mt-2 text-sm text-mist">
               Songs already on the server stream when you press play. {formatBytes(data.storage.musicBytes)} stored · {formatBytes(data.storage.diskFree)} free
             </p>
-            <Link to="/downloads" className="mt-4 inline-flex h-11 items-center rounded-full bg-accent px-4 text-sm font-semibold text-[#2A1208]">Open queue</Link>
+            <Link to="/downloads" className="mt-4 inline-flex h-11 items-center rounded-full bg-accent px-4 text-sm font-semibold text-black">Open queue</Link>
           </article>
         </div>
       </section>

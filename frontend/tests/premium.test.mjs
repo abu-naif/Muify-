@@ -37,45 +37,19 @@ try {
 const now = Date.now() / 1000
 const subscriber = status => ({ id: 'user', username: 'listener', displayName: 'Listener', role: 'user', subscription: { status, access: status === 'active', premium: status === 'active', activation_method: 'admin_granted', starts_at: now - 100, expires_at: null, requested_at: now - 50, request_message: '', rejection_reason: '', retry_at: null, can_request: status !== 'pending' } })
 
-test('premium guard uses active state and expiry and keeps administrator access independent', () => {
-  for (const status of ['inactive', 'pending', 'rejected', 'revoked', 'expired']) assert.equal(helpers.musicAccess(subscriber(status)), false)
-  assert.equal(helpers.musicAccess(subscriber('active')), true)
-  const expired = subscriber('active'); expired.subscription.expires_at = now - 1
-  assert.equal(helpers.musicAccess(expired), false)
-  assert.equal(helpers.musicAccess({ ...expired, role: 'admin' }), true)
-  assert.equal(helpers.musicAccess({ ...expired, role: 'superadmin' }), true)
+test('every signed-in user has music access without premium gating', () => {
+  assert.equal(helpers.musicAccess(null), false)
+  for (const status of ['inactive', 'pending', 'rejected', 'revoked', 'expired', 'active']) {
+    assert.equal(helpers.musicAccess(subscriber(status)), true)
+  }
+  assert.equal(helpers.musicAccess({ ...subscriber('inactive'), role: 'admin' }), true)
 })
-test('actual premium badge appears only for an active nonexpired membership', () => {
-  globalThis.testMember = subscriber('active')
-  let markup = renderToStaticMarkup(React.createElement(components.PremiumBadge))
-  assert.ok(markup.includes('PREMIUM') && markup.includes('svg'))
-  for (const status of ['inactive', 'pending', 'rejected', 'revoked', 'expired']) {
+test('premium badge is hidden for all users', () => {
+  for (const status of ['active', 'inactive', 'pending', 'rejected', 'revoked', 'expired']) {
     globalThis.testMember = subscriber(status)
     assert.equal(renderToStaticMarkup(React.createElement(components.PremiumBadge)), '')
   }
-  globalThis.testMember = subscriber('active'); globalThis.testMember.subscription.expires_at = now - 1
-  assert.equal(renderToStaticMarkup(React.createElement(components.PremiumBadge)), '')
-})
-test('subscription page renders distinct states, safe benefits, refresh and logout controls', () => {
-  for (const status of ['inactive', 'pending', 'rejected', 'revoked', 'expired']) {
-    globalThis.testMember = subscriber(status)
-    const markup = renderToStaticMarkup(React.createElement(MemoryRouter, {}, React.createElement(components.SubscriptionPage)))
-    assert.ok(markup.includes('Unlock Muify Premium'))
-    assert.ok(markup.includes('Refresh Status') && markup.includes('Logout'))
-    assert.ok(markup.includes('Create personal playlists') && markup.includes('Listen across your devices'))
-    assert.equal(markup.includes('Stripe'), false)
-    if (status === 'pending') {
-      assert.ok(markup.includes('Awaiting administrator approval'))
-      assert.equal(markup.includes('Request Subscription'), false)
-    } else assert.ok(markup.includes('Request Subscription'))
-  }
-})
-test('administrators see the premium label without an active membership', () => {
-  globalThis.testMember = { ...subscriber('expired'), role: 'admin' }
-  assert.ok(renderToStaticMarkup(React.createElement(components.PremiumBadge)).includes('PREMIUM'))
-  globalThis.testMember = { ...subscriber('inactive'), role: 'superadmin' }
-  assert.ok(renderToStaticMarkup(React.createElement(components.PremiumBadge)).includes('PREMIUM'))
-  globalThis.testMember = subscriber('inactive')
+  globalThis.testMember = { ...subscriber('active'), role: 'admin' }
   assert.equal(renderToStaticMarkup(React.createElement(components.PremiumBadge)), '')
 })
 

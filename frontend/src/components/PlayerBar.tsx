@@ -74,7 +74,7 @@ export function PlayerBar() {
             <Shuffle size={18} className={shuffle ? 'text-accent' : ''} />
           </IconButton>
           <IconButton label="Previous" onClick={() => usePlayer.getState().previous()}><SkipBack size={20} /></IconButton>
-          <button type="button" className="grid h-12 w-12 place-items-center rounded-full bg-accent text-[#2A1208]" aria-label={playing ? 'Pause' : 'Play'} onClick={() => usePlayer.getState().toggle()}>
+          <button type="button" className="grid h-12 w-12 place-items-center rounded-full bg-accent text-black" aria-label={playing ? 'Pause' : 'Play'} onClick={() => usePlayer.getState().toggle()}>
             {playing && !waiting ? <Pause size={22} /> : <Play size={22} className="translate-x-px" />}
           </button>
           <IconButton label="Next" onClick={() => usePlayer.getState().next()}><SkipForward size={20} /></IconButton>
@@ -128,7 +128,7 @@ export function MiniPlayer({ count = 0, docked = false }: { count?: number; dock
           </span>
         </Link>
         {count > 0 && <Link to="/downloads" className="text-xs text-gold">{count}</Link>}
-        <button type="button" className="grid h-11 w-11 place-items-center rounded-full bg-accent text-[#2A1208]" aria-label={playing ? 'Pause' : 'Play'} onClick={() => usePlayer.getState().toggle()}>
+        <button type="button" className="grid h-11 w-11 place-items-center rounded-full bg-accent text-black" aria-label={playing ? 'Pause' : 'Play'} onClick={() => usePlayer.getState().toggle()}>
           {playing ? <Pause size={18} /> : <Play size={18} className="translate-x-px" />}
         </button>
       </div>

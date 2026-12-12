@@ -20,8 +20,8 @@ def require_admin(request: Request, db=Depends(get_db)):
 
 def superadmin(user):
     """Implement `superadmin` for administrator authentication and authorization. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
-    if user.role != 'superadmin':
-        raise HTTPException(403, 'Super administrator access required.')
+    if user.role not in ('admin', 'superadmin'):
+        raise HTTPException(403, 'Administrator access required.')
 
 def take_rate(key, maximum, seconds):
     """Commit independently so failed requests also consume their budget."""

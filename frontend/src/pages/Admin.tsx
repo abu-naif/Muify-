@@ -1,4 +1,4 @@
-import { Subscribers, SubscriptionSettings, SubscriptionNotifications, useAdminNotificationCounts } from './Subscribers'
+import { SubscriptionNotifications, useAdminNotificationCounts } from './Subscribers'
 import { useCallback, useEffect, useState } from 'react'
 import { Link, Navigate, NavLink, useParams } from 'react-router-dom'
 import { Activity, ArrowLeft, Bell, Check, ChevronLeft, ChevronRight, Download, Menu, Music2, RefreshCw, Search, Settings2, Shield, X } from 'lucide-react'
@@ -13,8 +13,8 @@ import '../admin.css'
 type Row = Record<string, unknown>
 type Page = { items: Row[]; total: number }
 type Setting = { key: string; group: string; help: string; type: string; default: unknown; value: unknown; minimum: number; maximum: number; choices: (number | string)[] }
-const sections = ['Overview', 'Music Library', 'Import Songs', 'Download Queue', 'Artists & Albums', 'Playlists', 'Users', 'Subscribers', 'Subscription Settings', 'Analytics', 'Limits & Quotas', 'Streaming Settings', 'Server Health', 'Storage Management', 'Backups', 'Security', 'Activity Logs', 'Notifications', 'Maintenance', 'General Settings']
-const slugs = ['overview', 'music', 'import', 'queue', 'catalog', 'playlists', 'users', 'subscribers', 'subscription-settings', 'analytics', 'limits', 'streaming', 'health', 'storage', 'backups', 'security', 'logs', 'notifications', 'maintenance', 'general']
+const sections = ['Overview', 'Music Library', 'Import Songs', 'Download Queue', 'Artists & Albums', 'Playlists', 'Users', 'Analytics', 'Limits & Quotas', 'Streaming Settings', 'Server Health', 'Storage Management', 'Backups', 'Security', 'Activity Logs', 'Notifications', 'Maintenance', 'General Settings']
+const slugs = ['overview', 'music', 'import', 'queue', 'catalog', 'playlists', 'users', 'analytics', 'limits', 'streaming', 'health', 'storage', 'backups', 'security', 'logs', 'notifications', 'maintenance', 'general']
 const settingsGroups: Record<string, string> = { limits: 'Limits & Quotas', streaming: 'Streaming Settings', health: 'Server Health', backups: 'Backups', security: 'Security', maintenance: 'Maintenance' }
 const str = (v: unknown) => v == null ? 'Unavailable' : String(v)
 const date = (v: unknown) => typeof v === 'number' && v > 0 ? new Date(v * 1000).toLocaleString() : '—'
@@ -114,21 +114,21 @@ export function AdminPage() {
   }
   const confirm = (text: string, task: () => Promise<unknown>) => setConfirmation({ text, run: task })
   useEffect(() => { if (message) { const id = setTimeout(() => setMessage(''), 7000); return () => clearTimeout(id) } }, [message])
-  if (user?.role !== 'admin' && user?.role !== 'superadmin') return <Navigate to="/" replace />
+  if (user?.role !== 'admin') return <Navigate to="/" replace />
   const title = sections[slugs.indexOf(section)] || 'Overview'
-  const ctx = { run, confirm, revision, superUser: user.role === 'superadmin' }
+  const ctx = { run, confirm, revision, superUser: user.role === 'admin' }
   return <div className="admin-root">
     <div className="admin-workspace">
       {drawer && <button className="admin-scrim" aria-label="Close navigation" onClick={() => setDrawer(false)} />}
       <aside className={`admin-sidebar ${drawer ? 'open' : ''}`}>
         <Link to="/" className="admin-brand"><span><Music2 size={22} /></span>Muify <small>CONTROL CENTRE</small></Link>
         <div className="admin-nav-label">WORKSPACE <button aria-label="Close navigation" onClick={() => setDrawer(false)}><X size={17} /></button></div>
-        <nav>{sections.map((name, i) => <NavLink key={name} to={`/admin/${slugs[i]}`} onClick={() => setDrawer(false)} className={({ isActive }) => isActive || (section === 'overview' && i === 0) ? 'active' : ''}><span className="admin-nav-number">{String(i + 1).padStart(2, '0')}</span>{name}{slugs[i] === 'subscribers' && Boolean(notificationCounts?.pending_requests) && <span className="ml-auto rounded-full bg-accent/20 px-2 text-[10px] text-gold">{notificationCounts?.pending_requests}</span>}</NavLink>)}</nav>
+        <nav>{sections.map((name, i) => <NavLink key={name} to={`/admin/${slugs[i]}`} onClick={() => setDrawer(false)} className={({ isActive }) => isActive || (section === 'overview' && i === 0) ? 'active' : ''}><span className="admin-nav-number">{String(i + 1).padStart(2, '0')}</span>{name}</NavLink>)}</nav>
         <Link className="admin-return" to="/"><ArrowLeft size={16} /> Back to music</Link>
-        <div className="admin-account"><Shield size={18} /><div>{user.displayName}<small>{user.role === 'superadmin' ? 'Super administrator' : 'Administrator'}</small></div></div>
+        <div className="admin-account"><Shield size={18} /><div>{user.displayName}<small>Administrator</small></div></div>
       </aside>
       <main className="admin-main">
-        <header className="admin-top"><button className="admin-menu" aria-label="Open navigation" onClick={() => setDrawer(true)}><Menu /></button><span>Workspace <ChevronRight size={13} /> <strong>{title}</strong></span><Link to="/admin/notifications" aria-label="Notifications"><span className="relative inline-flex"><Bell size={18} />{Boolean(notificationCounts?.unread) && <span className="absolute -right-3 -top-3 rounded-full bg-accent px-1.5 text-[9px] font-semibold text-[#2A1208]">{notificationCounts?.unread}</span>}</span></Link><span className="admin-avatar">{user.displayName.slice(0, 1)}</span></header>
+        <header className="admin-top"><button className="admin-menu" aria-label="Open navigation" onClick={() => setDrawer(true)}><Menu /></button><span>Workspace <ChevronRight size={13} /> <strong>{title}</strong></span><Link to="/admin/notifications" aria-label="Notifications"><span className="relative inline-flex"><Bell size={18} />{Boolean(notificationCounts?.unread) && <span className="absolute -right-3 -top-3 rounded-full bg-accent px-1.5 text-[9px] font-semibold text-black">{notificationCounts?.unread}</span>}</span></Link><span className="admin-avatar">{user.displayName.slice(0, 1)}</span></header>
         <div className="admin-content"><div className="admin-heading"><div><p className="admin-eyebrow">MUIFY ADMINISTRATION</p><h1>{title}</h1><p>Keep your music and your server in tune.</p></div><span className="admin-badge"><i /> Connected to your server</span></div>
           {working && <div className="admin-notice" role="status">Applying changes…</div>}
           {(section === 'overview' || section === 'health') && <Overview healthOnly={section === 'health'} />}
@@ -136,8 +136,6 @@ export function AdminPage() {
           {section === 'music' && <Library {...ctx} />}
           {section === 'import' && <Imports {...ctx} />}
           {['queue', 'users', 'playlists', 'logs', 'backups'].includes(section) && <Records section={section} {...ctx} />}
-          {section === 'subscribers' && <Subscribers {...ctx} />}
-          {section === 'subscription-settings' && <SubscriptionSettings {...ctx} />}
           {section === 'notifications' && <SubscriptionNotifications {...ctx} />}
           {section === 'catalog' && <Catalog {...ctx} />}
           {section === 'storage' && <Storage {...ctx} />}
@@ -283,7 +281,7 @@ function Settings({ group, diagnostics, run, confirm, revision, superUser }: Con
         .filter(sec => sec.items.length > 0)
     : null
 
-  return <><ErrorState error={error} />{!data ? <Loading /> : diagnostics ? <Panel title="Architecture & runtime capabilities"><ul className="admin-diagnostics">{data.diagnostics.map(s => <li key={s}><Check size={16} />{s}</li>)}</ul><p className="admin-empty">Settings are grouped under Limits & Quotas, Streaming Settings, Server Health, Backups, Security, and Maintenance.</p></Panel> : <Panel title={`${group} configuration`} aside={<Settings2 size={17} />}><p className="admin-panel-note">Changes apply immediately without restarting the server. Storage limits use GB (maximum 200 GB). {superUser ? 'Only validated values are saved.' : 'Super administrator access is required to change settings.'}</p><form onSubmit={e => { e.preventDefault(); const task = async () => { await api('/api/admin/settings', { method: 'PATCH', body: JSON.stringify(draft) }); setDraft({}); setGbInputs({}); await refresh() }; if (group === 'Maintenance') confirm('Apply these maintenance controls? New playback or import requests may be interrupted.', task); else void run(task) }}>{groupedBlocks ? groupedBlocks.map(sec => <div className="admin-setting-section" key={sec.title}><div className="admin-setting-section-head"><h3>{sec.title}</h3><p>{sec.subtitle}</p></div><div className="admin-setting-list">{sec.items.map(renderSetting)}</div></div>) : <div className="admin-setting-list">{groupSettings.map(renderSetting)}</div>}<div className="admin-save"><span>{Object.keys(draft).length} unsaved {Object.keys(draft).length === 1 ? 'change' : 'changes'}</span><button className="primary" disabled={!superUser || !Object.keys(draft).length}>Save changes</button></div></form></Panel>}</>
+  return <><ErrorState error={error} />{!data ? <Loading /> : diagnostics ? <Panel title="Architecture & runtime capabilities"><ul className="admin-diagnostics">{data.diagnostics.map(s => <li key={s}><Check size={16} />{s}</li>)}</ul><p className="admin-empty">Settings are grouped under Limits & Quotas, Streaming Settings, Server Health, Backups, Security, and Maintenance.</p></Panel> : <Panel title={`${group} configuration`} aside={<Settings2 size={17} />}><p className="admin-panel-note">Changes apply immediately without restarting the server. Storage limits use GB (maximum 200 GB). Only validated values are saved.</p><form onSubmit={e => { e.preventDefault(); const task = async () => { await api('/api/admin/settings', { method: 'PATCH', body: JSON.stringify(draft) }); setDraft({}); setGbInputs({}); await refresh() }; if (group === 'Maintenance') confirm('Apply these maintenance controls? New playback or import requests may be interrupted.', task); else void run(task) }}>{groupedBlocks ? groupedBlocks.map(sec => <div className="admin-setting-section" key={sec.title}><div className="admin-setting-section-head"><h3>{sec.title}</h3><p>{sec.subtitle}</p></div><div className="admin-setting-list">{sec.items.map(renderSetting)}</div></div>) : <div className="admin-setting-list">{groupSettings.map(renderSetting)}</div>}<div className="admin-save"><span>{Object.keys(draft).length} unsaved {Object.keys(draft).length === 1 ? 'change' : 'changes'}</span><button className="primary" disabled={!superUser || !Object.keys(draft).length}>Save changes</button></div></form></Panel>}</>
 }
 function Imports({ run }: Context) {
   const [urls, setUrls] = useState('')
@@ -324,17 +322,60 @@ function Records({ section, run, confirm, revision, superUser }: Context & { sec
     {section === 'backups' && row.status === 'ready' && <><a href={`/api/admin/backups/${row.id}/download`}>Download</a><button disabled={!superUser} onClick={() => void run(async () => { const r = await post(`/api/admin/backups/${row.id}/verify`) as { valid: boolean }; if (!r.valid) throw new Error('Backup integrity verification failed.') })}>Verify integrity</button></>}
   </div>
   return <><div className="admin-toolbar">{['users', 'logs'].includes(section) && <label className="admin-search"><Search size={16} /><input value={q} onChange={e => { setQ(e.target.value); setOffset(0) }} placeholder={`Search ${section}`} /></label>}{section === 'users' && <><button className="primary" disabled={!superUser} onClick={() => setNewUser(true)}>Create account</button><button disabled={!superUser} onClick={() => void run(async () => { const r = await post('/api/admin/invitations') as { code: string }; setInvite(r.code) })}>Generate invitation</button></>}{section === 'backups' && <button className="primary" disabled={!superUser} onClick={() => void run(() => post('/api/admin/backups'))}>Create database backup</button>}<button onClick={() => void refresh()}><RefreshCw size={14} /> Refresh</button></div><ErrorState error={error} />{invite && <div className="admin-notice">Single-use invitation, valid 7 days: <code>{invite}</code><button onClick={() => setInvite('')}>Dismiss</button></div>}
+    {section === 'users' && <SignupControls run={run} confirm={confirm} revision={revision} superUser={superUser} />}
     <Panel title={sections[slugs.indexOf(section)]}>{!data ? <Loading /> : <><div className="admin-table-wrap"><table><thead><tr>{columns[section].map(c => <th key={c}>{label(c)}</th>)}{section !== 'logs' && <th>Actions</th>}</tr></thead><tbody>{data.items.map(row => <tr key={str(row.id)}>{columns[section].map(c => <td key={c}>{c.endsWith('_at') || ['timestamp', 'last_activity'].includes(c) ? date(row[c]) : c === 'size' ? formatBytes(row[c]) : c === 'progress' ? `${row[c]}%` : c === 'download_speed' ? `${formatBytes(row[c])}/s` : c === 'eta_seconds' ? (Number(row[c]) > 0 ? `${Math.ceil(Number(row[c]))}s` : '—') : str(row[c])}</td>)}{section !== 'logs' && <td>{actions(row)}</td>}</tr>)}</tbody></table>{!data.items.length && <p className="admin-empty">No records yet.</p>}</div><Pager offset={offset} total={data.total} setOffset={setOffset} /></>}</Panel>
-    {section === 'users' && <Invitations run={run} confirm={confirm} revision={revision} superUser={superUser} />}
+    {section === 'users' && <Invitations run={run} confirm={confirm} revision={revision} superUser={superUser} onCreated={setInvite} />}
     {newUser && <div className="admin-modal-wrap"><form className="admin-modal admin-form" onSubmit={e => { e.preventDefault(); const form = new FormData(e.currentTarget); void run(async () => { await api('/api/admin/users', { method: 'POST', body: JSON.stringify(Object.fromEntries(form)) }); setNewUser(false) }) }}><h2>Create account</h2><label>Username<input name="username" pattern="[a-z0-9_]{3,24}" required /></label><label>Password<input name="password" type="password" minLength={12} maxLength={200} required autoComplete="new-password" /></label><div className="admin-actions"><button type="button" onClick={() => setNewUser(false)}>Cancel</button><button className="primary">Create account</button></div></form></div>}
-    {editor && <div className="admin-modal-wrap"><form className="admin-modal admin-form" onSubmit={e => { e.preventDefault(); void run(async () => { await api(`/api/admin/users/${editor.id}`, { method: 'PATCH', body: JSON.stringify({ role: editor.role, account_status: editor.account_status, suspended_until: Number(editor.suspended_until), quotas: JSON.parse(str(editor.quotas)) }) }); setEditor(undefined) }) }}><h2>Manage {str(editor.username)}</h2><label>Role<select value={str(editor.role)} onChange={e => setEditor({ ...editor, role: e.target.value })}>{['user', 'admin', 'superadmin'].map(v => <option key={v}>{v}</option>)}</select></label><label>Account status<select value={str(editor.account_status)} onChange={e => setEditor({ ...editor, account_status: e.target.value })}>{['active', 'disabled', 'suspended', 'banned'].map(v => <option key={v}>{v}</option>)}</select></label><label>Suspension ends (UTC)<input type="datetime-local" value={Number(editor.suspended_until) > 0 ? new Date(Number(editor.suspended_until) * 1000).toISOString().slice(0, 16) : ''} onChange={e => setEditor({ ...editor, suspended_until: e.target.value ? new Date(e.target.value + 'Z').getTime() / 1000 : 0 })} /></label><label>Individual quotas (JSON)<textarea rows={5} value={str(editor.quotas)} onChange={e => setEditor({ ...editor, quotas: e.target.value })} /></label><p className="admin-muted">Supported keys: daily_imports, daily_stream_bytes, monthly_stream_bytes, streams_per_user, max_playlists, max_playlist_songs, max_favourites. Omit a key to inherit the platform value; zero means unlimited except streams_per_user.</p><p className="admin-muted">Role or account status changes revoke all sessions.</p><div className="admin-actions"><button type="button" onClick={() => setEditor(undefined)}>Cancel</button><button className="primary">Save account</button></div></form></div>}
+    {editor && <div className="admin-modal-wrap"><form className="admin-modal admin-form" onSubmit={e => { e.preventDefault(); void run(async () => { await api(`/api/admin/users/${editor.id}`, { method: 'PATCH', body: JSON.stringify({ role: editor.role, account_status: editor.account_status, suspended_until: Number(editor.suspended_until), quotas: JSON.parse(str(editor.quotas)) }) }); setEditor(undefined) }) }}><h2>Manage {str(editor.username)}</h2><label>Role<select value={str(editor.role)} onChange={e => setEditor({ ...editor, role: e.target.value })}>{['user', 'admin'].map(v => <option key={v}>{v}</option>)}</select></label><label>Account status<select value={str(editor.account_status)} onChange={e => setEditor({ ...editor, account_status: e.target.value })}>{['active', 'disabled', 'suspended', 'banned'].map(v => <option key={v}>{v}</option>)}</select></label><label>Suspension ends (UTC)<input type="datetime-local" value={Number(editor.suspended_until) > 0 ? new Date(Number(editor.suspended_until) * 1000).toISOString().slice(0, 16) : ''} onChange={e => setEditor({ ...editor, suspended_until: e.target.value ? new Date(e.target.value + 'Z').getTime() / 1000 : 0 })} /></label><label>Individual quotas (JSON)<textarea rows={5} value={str(editor.quotas)} onChange={e => setEditor({ ...editor, quotas: e.target.value })} /></label><p className="admin-muted">Supported keys: daily_imports, daily_stream_bytes, monthly_stream_bytes, streams_per_user, max_playlists, max_playlist_songs, max_favourites. Omit a key to inherit the platform value; zero means unlimited except streams_per_user.</p><p className="admin-muted">Role or account status changes revoke all sessions.</p><div className="admin-actions"><button type="button" onClick={() => setEditor(undefined)}>Cancel</button><button className="primary">Save account</button></div></form></div>}
     {sessionData && <div className="admin-modal-wrap"><div className="admin-modal"><h2>{str(sessionData.user.username)} · Sessions & usage</h2><div className="admin-actions"><button onClick={() => setSessionData(undefined)}>Close</button><button disabled={!superUser} onClick={() => confirm('Force this account to sign in again on every device?', async () => { await api(`/api/admin/users/${sessionData.user.id}/sessions`, { method: 'DELETE' }); setSessionData(undefined) })}>Force logout all devices</button></div>{sessionData.data.items.map(row => <div className="admin-session" key={str(row.id)}><span>Created {date(row.created_at)}<small>Expires {date(row.expires_at)}</small></span><button disabled={!superUser} onClick={() => void run(async () => { await api(`/api/admin/users/${sessionData.user.id}/sessions?session_id=${row.id}`, { method: 'DELETE' }); setSessionData({ ...sessionData, data: { ...sessionData.data, items: sessionData.data.items.filter(r => r.id !== row.id) } }) })}>Revoke</button></div>)}<h3>Bandwidth reservations · last 31 days</h3>{sessionData.data.usage.map(row => <div className="admin-session" key={str(row.day)}>{str(row.day)}<span>{formatBytes(row.bytes_sent)}</span></div>)}</div></div>}
   </>
 }
-function Invitations({ run, confirm, revision, superUser }: Context) {
-  const { data, refresh } = useLive<Page>('/api/admin/invitations', 60)
+function SignupControls({ run, revision, superUser }: Context) {
+  const { data, refresh } = useLive<{ settings: Setting[] }>('/api/admin/settings', 60)
   useEffect(() => { void refresh() }, [revision, refresh])
-  return <Panel title="Invitations"><div className="admin-ranking">{data?.items.length ? data.items.map(row => <div key={str(row.digest)}><span>Created {date(row.created_at)}</span><b>{row.revoked ? 'Revoked' : row.used_at ? 'Used' : Number(row.expires_at) < Date.now() / 1000 ? 'Expired' : 'Available'}</b><button disabled={!superUser || Boolean(row.revoked) || Boolean(row.used_at)} onClick={() => confirm('Revoke this invitation?', () => api(`/api/admin/invitations/${row.digest}`, { method: 'DELETE' }))}>Revoke</button></div>) : <p className="admin-empty">No invitations generated.</p>}</div></Panel>
+  const reg = data?.settings.find(s => s.key === 'registration_enabled')
+  const inv = data?.settings.find(s => s.key === 'invitation_only')
+  const toggle = (key: string, next: boolean) => void run(async () => {
+    await api('/api/admin/settings', { method: 'PATCH', body: JSON.stringify({ [key]: next }) })
+    await refresh()
+  })
+  return <Panel title="Sign-up & invitation access">
+    <div className="admin-setting-list">
+      <div className="admin-setting">
+        <label><b>Allow new sign-ups</b><small>When turned off, new users cannot create accounts on web or Android.</small></label>
+        <div className="admin-setting-controls">
+          <input type="checkbox" role="switch" disabled={!superUser || !reg} checked={Boolean(reg?.value ?? true)} onChange={e => toggle('registration_enabled', e.target.checked)} />
+        </div>
+      </div>
+      <div className="admin-setting">
+        <label><b>Require invitation code</b><small>When enabled, the invitation code box appears on the sign-up screen and a valid code is required.</small></label>
+        <div className="admin-setting-controls">
+          <input type="checkbox" role="switch" disabled={!superUser || !inv} checked={Boolean(inv?.value ?? false)} onChange={e => toggle('invitation_only', e.target.checked)} />
+        </div>
+      </div>
+    </div>
+  </Panel>
+}
+function Invitations({ run, confirm, revision, superUser, onCreated }: Context & { onCreated: (code: string) => void }) {
+  const { data, refresh } = useLive<Page>('/api/admin/invitations', 60)
+  const [customCode, setCustomCode] = useState('')
+  useEffect(() => { void refresh() }, [revision, refresh])
+  return <Panel title="Invitation codes">
+    <form className="admin-toolbar" style={{ padding: '0 20px' }} onSubmit={e => {
+      e.preventDefault()
+      const code = customCode.trim()
+      void run(async () => {
+        const r = await api<{ code: string }>('/api/admin/invitations', { method: 'POST', body: JSON.stringify(code ? { code } : {}) })
+        setCustomCode('')
+        onCreated(r.code)
+        await refresh()
+      })
+    }}>
+      <input value={customCode} onChange={e => setCustomCode(e.target.value)} placeholder="Custom code (optional, 4–64 chars)" maxLength={64} style={{ flex: '1 1 220px' }} />
+      <button className="primary" type="submit" disabled={!superUser}>{customCode.trim() ? 'Add invitation code' : 'Generate random code'}</button>
+    </form>
+    <div className="admin-ranking">{data?.items.length ? data.items.map(row => <div key={str(row.digest)}><span>Created {date(row.created_at)}</span><b>{row.revoked ? 'Revoked' : row.used_at ? 'Used' : Number(row.expires_at) < Date.now() / 1000 ? 'Expired' : 'Available'}</b><button disabled={!superUser || Boolean(row.revoked) || Boolean(row.used_at)} onClick={() => confirm('Revoke this invitation?', () => api(`/api/admin/invitations/${row.digest}`, { method: 'DELETE' }))}>Revoke</button></div>) : <p className="admin-empty">No invitation codes created yet.</p>}</div>
+  </Panel>
 }
 function Catalog({ run, revision }: Context) {
   const { data, error, refresh } = useLive<{ artists: Row[]; albums: Row[] }>('/api/admin/catalog', 60)

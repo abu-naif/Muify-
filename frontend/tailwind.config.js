@@ -4,16 +4,17 @@ export default {
   theme: {
     extend: {
       colors: {
-        ink: '#170D19',
-        side: '#210F20',
-        card: '#38253E',
-        raised: '#2C1A31',
-        player: '#30232F',
-        accent: '#FF941F',
-        gold: '#FFC580',
-        mist: '#B7A7BB',
-        lavender: '#675369',
-        paper: '#F8F3F7',
+        ink: '#000000',
+        side: '#0B0810',
+        card: '#120E18',
+        raised: '#1B1524',
+        player: '#140F1A',
+        hero: '#1E1122',
+        accent: '#FF2E93',
+        gold: '#FF7BC0',
+        mist: '#CECECE',
+        lavender: '#3A2842',
+        paper: '#FFFFFF',
       },
       fontFamily: {
         sans: ['Outfit', 'ui-sans-serif', 'system-ui', 'sans-serif'],

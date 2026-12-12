@@ -6,7 +6,7 @@ import json
 import secrets
 import time
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from sqlalchemy import func, or_, select, text
 from .db import get_db
@@ -261,11 +261,11 @@ def edit_user(user_id: str,payload: dict,user=Depends(require_admin),db=Depends(
     row=db.get(User,user_id)
     if not row: raise HTTPException(404,'Account not found.')
     if set(payload)-{'role','account_status','suspended_until','quotas'}: raise HTTPException(400,'Unknown account field.')
-    if 'role' in payload and payload['role'] not in ('user','admin','superadmin'): raise HTTPException(400,'Unknown role.')
+    if 'role' in payload and payload['role'] not in ('user','admin'): raise HTTPException(400,'Unknown role.')
     if 'account_status' in payload and payload['account_status'] not in ('active','disabled','suspended','banned'): raise HTTPException(400,'Unknown account status.')
-    if row.role=='superadmin' and (payload.get('role',row.role)!='superadmin' or payload.get('account_status',row.account_status)!='active'):
-        others=db.scalar(select(func.count()).select_from(User).where(User.role=='superadmin',User.account_status=='active',User.id!=row.id))
-        if not others: raise HTTPException(409,'Cannot disable or demote the last active super administrator.')
+    if row.role in ('admin','superadmin') and (payload.get('role',row.role) not in ('admin','superadmin') or payload.get('account_status',row.account_status)!='active'):
+        others=db.scalar(select(func.count()).select_from(User).where(User.role.in_(('admin','superadmin')),User.account_status=='active',User.id!=row.id))
+        if not others: raise HTTPException(409,'Cannot disable or demote the last active administrator.')
     if 'suspended_until' in payload:
         v=payload['suspended_until']
         if type(v) not in (int,float) or not 0<=v<=time.time()+10*365*86400: raise HTTPException(400,'Invalid suspension expiry.')
@@ -291,7 +291,7 @@ def delete_user(user_id: str,confirm: str='',user=Depends(require_admin),db=Depe
     row=db.get(User,user_id)
     if not row: raise HTTPException(404,'Account not found.')
     if confirm!=row.username: raise HTTPException(400,'Confirm deletion with the account username.')
-    if row.role=='superadmin' and not db.scalar(select(func.count()).select_from(User).where(User.role=='superadmin',User.account_status=='active',User.id!=row.id)): raise HTTPException(409,'Cannot delete the last super administrator.')
+    if row.role in ('admin','superadmin') and not db.scalar(select(func.count()).select_from(User).where(User.role.in_(('admin','superadmin')),User.account_status=='active',User.id!=row.id)): raise HTTPException(409,'Cannot delete the last administrator.')
     playlists=select(Playlist.id).where(Playlist.user_id==row.id)
     db.query(PlaylistTrack).filter(PlaylistTrack.playlist_id.in_(playlists)).delete(synchronize_session=False)
     db.query(Job).filter(Job.user_id==row.id).update({'user_id':None})
@@ -325,11 +325,29 @@ def invitations(db=Depends(get_db)):
     return page(db,Invitation,select(Invitation).order_by(Invitation.created_at.desc()))
 
 @router.post('/invitations')
-def invite(user=Depends(require_admin),db=Depends(get_db)):
-    """Handle the `invite` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+def invite(payload: dict | None = Body(default=None), user=Depends(require_admin),db=Depends(get_db)):
+    """Handle the `invite` endpoint. Supports either an admin-supplied custom code or an auto-generated code."""
     superadmin(user)
-    code=secrets.token_urlsafe(24)
-    row=Invitation(digest=hashlib.sha256(code.encode()).hexdigest(),created_at=time.time(),expires_at=time.time()+7*86400)
+    body = payload if isinstance(payload, dict) else {}
+    custom = str(body.get('code') or '').strip()
+    if custom:
+        if not 4 <= len(custom) <= 64 or any(ch.isspace() for ch in custom):
+            raise HTTPException(400, 'Invitation code must be 4–64 characters with no spaces.')
+        code = custom
+    else:
+        code = secrets.token_urlsafe(24)
+    days_raw = body.get('days', 7)
+    try:
+        days = int(days_raw)
+    except (ValueError, TypeError):
+        raise HTTPException(400, 'Expiry days must be a number between 1 and 365.')
+    if not 1 <= days <= 365:
+        raise HTTPException(400, 'Expiry days must be between 1 and 365.')
+    digest = hashlib.sha256(code.encode()).hexdigest()
+    if db.get(Invitation, digest):
+        raise HTTPException(409, 'That invitation code already exists.')
+    now = time.time()
+    row = Invitation(digest=digest, created_at=now, expires_at=now + days * 86400)
     db.add(row); audit(db,user.username,'invitation.create',row.digest)
     return {'code':code,'expires_at':row.expires_at}
 

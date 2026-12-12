@@ -83,7 +83,7 @@ export type User = {
   avatarUrl?: string
   subscription?: Subscription
 
-  role?: 'user' | 'admin' | 'superadmin'
+  role?: 'user' | 'admin'
   id: string
   username: string
   displayName: string
