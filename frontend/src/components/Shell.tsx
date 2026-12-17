@@ -1,6 +1,5 @@
 import { ProfileMenu } from './Premium'
 import {
-  Compass,
   Download,
   Heart,
   Home,
@@ -32,9 +31,9 @@ const SearchPage = lazy(() => import('../pages/Search').then((module) => ({ defa
 
 const links = [
   { to: '/', label: 'Home', icon: Home, end: true },
-  { to: '/explore', label: 'Explore', icon: Compass, end: false },
+  { to: '/search', label: 'Search', icon: Search, end: false },
   { to: '/library', label: 'Library', icon: Library, end: false },
-  { to: '/downloads', label: 'Downloads', icon: Download, end: false },
+  { to: '/jam', label: 'Jam', icon: Radio, end: false },
 ]
 
 export function Shell() {
@@ -95,7 +94,7 @@ export function Shell() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
-      if (target && ['INPUT', 'TEXTAREA'].includes(target.tagName)) return
+      if (target?.closest('input, textarea, select, button, a, [contenteditable], [role=button]')) return
       if (event.code === 'Space') {
         event.preventDefault()
         usePlayer.getState().toggle()
@@ -202,39 +201,41 @@ export function Shell() {
   }, [user?.id])
 
   return (
-    <div ref={frame} className="flex min-h-0 w-full max-w-full flex-col overflow-hidden" style={{ position: 'fixed', inset: 0 }}>
+    <div ref={frame} className="app-shell flex min-h-0 w-full max-w-full flex-col overflow-hidden" style={{ position: 'fixed', inset: 0 }}>
       <div className="flex min-h-0 flex-1">
-        <aside className="hidden w-64 shrink-0 flex-col bg-side lg:flex">
-          <Link to="/" className="flex items-center gap-2 px-5 pb-2 pt-5 text-xl font-semibold tracking-tight">
-            <Mark />
+        <aside className="desktop-sidebar hidden w-44 shrink-0 flex-col lg:flex">
+          <Link to="/" className="sidebar-brand flex items-center gap-2 px-4 py-2 text-lg font-semibold tracking-tight">
+            <Mark className="h-7 w-7 shrink-0" />
             Reso
           </Link>
-          <nav className="mt-4 space-y-1 px-3">
+          <nav aria-label="Main navigation" className="mt-2 space-y-1 px-3">
             {links.map((link) => (
               <NavLink
                 key={link.to}
                 to={link.to}
                 end={link.end}
-                className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm ${isActive ? 'bg-accent font-semibold text-white' : 'text-mist hover:bg-white/5 hover:text-paper'}`}
+                className="sidebar-link"
               >
                 <link.icon size={18} />
                 {link.label}
-                {link.to === '/downloads' && activeDownloads > 0 && (
-                  <span className="ml-auto rounded-full bg-black/20 px-2 text-xs">{activeDownloads}</span>
-                )}
+
               </NavLink>
             ))}
           </nav>
-          <div className="mt-6 px-5 text-xs uppercase tracking-[0.16em] text-lavender">My playlist</div>
+          <div className="sidebar-label">Your collection</div>
           <div className="mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto px-3 scroll-thin">
             <NavLink to="/favourites" className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm ${isActive ? 'text-gold' : 'text-mist hover:text-paper'}`}>
               <Heart size={16} /> Favourites
             </NavLink>
-            <NavLink to={jamRoom ? `/jam/${jamRoom.code}` : '/jam'} className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm ${isActive || jamRoom ? 'text-gold' : 'text-mist hover:text-paper'}`}>
-              <Radio size={16} className={jamRoom ? 'text-accent' : ''} />
-              <span>{jamRoom ? `Jam · ${jamRoom.code}` : 'Start a Jam'}</span>
-              {jamRoom && <span className="ml-auto rounded-full bg-accent/20 px-2 text-xs text-gold">{jamRoom.participantCount}</span>}
+            <NavLink to="/downloads" className="sidebar-link">
+              <Download size={16} /> Downloads
+              {activeDownloads > 0 && <span className="ml-auto rounded-full bg-accent/20 px-2 text-xs text-gold">{activeDownloads}</span>}
             </NavLink>
+            {jamRoom && <NavLink to={`/jam/${jamRoom.code}`} className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm ${isActive || jamRoom ? 'text-gold' : 'text-mist hover:text-paper'}`}>
+              <Radio size={16} className={jamRoom ? 'text-accent' : ''} />
+              <span>Jam {jamRoom.code}</span>
+              {jamRoom && <span className="ml-auto rounded-full bg-accent/20 px-2 text-xs text-gold">{jamRoom.participantCount}</span>}
+            </NavLink>}
             {playlists.map((playlist) => (
               <NavLink key={playlist.id} to={`/playlist/${playlist.id}`} className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm ${isActive ? 'text-gold' : 'text-mist hover:text-paper'}`}>
                 <ListMusic size={16} />
@@ -244,7 +245,7 @@ export function Shell() {
             <button type="button" className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-sm text-mist hover:text-paper" onClick={() => setCreating(true)}>
               <Plus size={16} /> Create playlist
             </button>
-            {recent.length > 0 && <div className="px-3 pt-4 text-xs uppercase tracking-[0.16em] text-lavender">Recent plays</div>}
+            {recent.length > 0 && <div className="sidebar-label sidebar-label-inset">Recent plays</div>}
             {recent.map((event) => (
               <button
                 key={event.id}
@@ -261,21 +262,16 @@ export function Shell() {
           {!searching && (
             <>
               <header className="app-header flex min-w-0 items-center gap-2">
-                <Link to="/" className="flex min-w-0 items-center gap-2 font-semibold lg:hidden">
-                  <Mark className="h-8 w-8 shrink-0" /> <span className="truncate">Reso</span>
+                <Link to="/" className="flex min-w-0 items-center gap-2 text-lg font-bold lg:hidden">
+                  <Mark className="h-6 w-6 shrink-0" /> <span className="truncate">Reso</span>
                 </Link>
                 <div className="ml-auto flex shrink-0 items-center gap-2">
-                  <Link to={jamRoom ? `/jam/${jamRoom.code}` : '/jam'} className={`inline-flex h-11 items-center gap-1.5 rounded-full px-3 text-xs font-medium ${jamRoom ? 'bg-accent/20 text-gold' : 'bg-white/5 text-mist hover:text-paper'}`} aria-label="Jam session">
-                    <Radio size={16} className={jamRoom ? 'text-accent' : ''} />
-                    <span className="hidden sm:inline">{jamRoom ? `Jam (${jamRoom.participantCount})` : 'Jam'}</span>
-                  </Link>
-                  <button type="button" className="grid h-11 w-11 place-items-center rounded-full bg-white/5 text-mist hover:text-paper" aria-label="Search" onClick={() => openSearch()}>
-                    <Search size={18} />
+                  <button type="button" className="header-search" aria-label="Search" onClick={() => openSearch()}>
+                    <Search size={18} /><span className="hidden lg:inline">Find music</span>
                   </button>
                   <ProfileMenu />
                 </div>
               </header>
-              {user?.role === 'admin' && <Link to="/admin" className="mx-4 mb-2 rounded-xl border border-accent/20 px-4 py-2 text-xs text-gold lg:mx-8">Open administration →</Link>}
               {policyQuery.data?.announcement && <div role="status" className="mx-4 mb-2 rounded-xl border border-accent/20 px-4 py-3 text-sm text-gold lg:mx-8">{policyQuery.data.announcement}</div>}
               {!online && (
                 <div className="mx-4 mb-2 rounded-2xl bg-card px-4 py-3 text-sm text-gold lg:mx-8">
@@ -313,7 +309,7 @@ export function Shell() {
               </div>
             )}
             {searchSeen.current && (
-              <div className={searching ? 'absolute inset-0 z-20 flex min-h-0 flex-col overflow-hidden bg-ink' : 'hidden'}>
+              <div className={searching ? 'absolute inset-0 z-20 flex min-h-0 flex-col overflow-hidden search-overlay' : 'hidden'}>
                 <Suspense fallback={<div className="h-64 animate-pulse rounded-3xl bg-card/70" />}>
                   <SearchPage active={searching} onClose={closeSearch} />
                 </Suspense>
@@ -324,9 +320,9 @@ export function Shell() {
       </div>
       <PlayerBar />
       {!fullPlayer && (
-        <div className={`shrink-0 lg:hidden ${hideNav ? 'pb-1' : ''}`}>
+        <div className={`mobile-dock shrink-0 lg:hidden ${hideNav ? 'pb-1' : ''}`}>
           <MiniPlayer count={activeDownloads} docked />
-          {!hideNav && <BottomNav count={activeDownloads} />}
+          {!hideNav && <BottomNav />}
         </div>
       )}
       {creating && (
@@ -360,27 +356,19 @@ export function Shell() {
   )
 }
 
-function BottomNav({ count }: { count: number }) {
-  const mobile = [
-    { to: '/', label: 'Home', icon: Home, end: true },
-    { to: '/search', label: 'Search', icon: Search, end: false },
-    { to: '/library', label: 'Library', icon: Library, end: false },
-    { to: '/downloads', label: 'Downloads', icon: Download, end: false },
-  ]
+function BottomNav() {
   return (
-    <nav className="safe-bottom relative z-10 grid shrink-0 grid-cols-4 border-t border-white/10 bg-side lg:hidden">
-      {mobile.map((link) => (
+    <nav aria-label="Main navigation" className="safe-bottom relative z-10 grid shrink-0 grid-cols-4 border-t border-white/10 bg-side lg:hidden apk-bottom-nav">
+      {links.map((link) => (
         <NavLink
           key={link.to}
           to={link.to}
           end={link.end}
-          className={({ isActive }) => `relative flex min-h-16 flex-col items-center justify-center gap-1 text-[11px] ${isActive ? 'text-accent' : 'text-mist'}`}
+          className={({ isActive }) => `relative flex min-h-11 flex-col items-center justify-center gap-1 text-[10px] ${isActive ? 'text-accent' : 'text-mist/70'}`}
         >
-          <link.icon size={20} />
+          <link.icon size={17} />
           {link.label}
-          {link.to === '/downloads' && count > 0 && (
-            <span className="absolute right-[22%] top-2 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] font-semibold text-white">{count}</span>
-          )}
+
         </NavLink>
       ))}
     </nav>

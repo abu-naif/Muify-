@@ -133,8 +133,8 @@ export function UpdateBar() {
   }
   if (!ask) return null
   return (
-    <div className="fixed inset-x-3 top-[max(0.75rem,env(safe-area-inset-top))] z-50 rounded-2xl border border-white/10 bg-side px-4 py-3 shadow-lift">
-      <p className="text-sm">Get a notice on this phone whenever Reso updates.</p>
+    <div className="fixed inset-x-3 bottom-[calc(8rem+env(safe-area-inset-bottom))] z-50 rounded-2xl border border-white/10 bg-side px-4 py-3 shadow-lift sm:left-auto sm:w-96">
+      <p className="text-sm">Get a notification on this device when Reso updates.</p>
       <div className="mt-3 grid grid-cols-2 gap-2">
         <button type="button" className="h-11 rounded-2xl bg-white/5 text-sm" onClick={() => { localStorage.setItem(NOTICE, 'later'); setAsk(false) }}>Not now</button>
         <button type="button" className="h-11 rounded-2xl bg-accent text-sm font-semibold text-white" onClick={() => void allow()}>Allow</button>

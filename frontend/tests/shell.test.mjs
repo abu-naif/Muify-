@@ -26,7 +26,7 @@ const bundle = await rolldown({
       if (id === '\0api') return 'export function api(){return Promise.reject(new Error("SSR must not fetch"))}'
       if (id === '\0cache') return 'export function invalidate(){} export function prefetch(){} export function peek(){return undefined} export function fetchQuery(){return Promise.resolve(null)} export function query(){return {cached:undefined,fresh:Promise.resolve(undefined)}}'
       if (id === '\0session') return 'export const useSession=selector=>selector({user:globalThis.testUser,logout:async()=>{}})'
-      if (id === '\0query') return 'export function useCachedQuery(){return {data:{playlists:[],history:[],announcement:""},error:"",pending:false}}'
+      if (id === '\0query') return 'export function useCachedQuery(){return {data:{playlists:[],history:[],announcement:"",dailyMix:[],weekly:[],recent:[],hero:null},error:"",pending:false}}'
       if (id === '\0player') return `const state=${JSON.stringify({
         queue: [{ id: '1', videoId: 'v', title: 'Blue', artist: 'Ada', album: 'Sky', duration: 125, artworkUrl: '', status: 'ready' }],
         index: 0, playing: true, waiting: false, pending: null, error: '', currentTime: 3, duration: 125, bufferedRanges: [], volume: 0.8, shuffle: false, repeat: 'off',
@@ -56,14 +56,14 @@ globalThis.testUser = { id: 'admin', username: 'ada', displayName: 'Ada', role: 
 
 test('search takes the header slot and the player stays in the layout flow', () => {
   const markup = renderToStaticMarkup(React.createElement(MemoryRouter, { initialEntries: ['/'] }, React.createElement(shell.Shell)))
-  assert.ok(markup.includes('aria-label="Search"'))
+  assert.ok(markup.includes('href="/search"'))
   assert.equal(markup.includes('aria-label="Settings"'), false)
   assert.ok(markup.includes('aria-label="Profile menu"'))
   assert.equal(markup.includes('PREMIUM'), false)
   assert.ok(markup.includes('safe-bottom') && markup.includes('grid shrink-0 grid-cols-4'))
   assert.equal(markup.includes('fixed inset-x-0'), false)
   assert.equal(markup.includes('fixed inset-x-2'), false)
-  assert.ok(markup.includes('shrink-0 overflow-hidden rounded-2xl'))
+  assert.ok(markup.includes('apk-mini-player shrink-0'))
   assert.ok(markup.includes('Blue'))
   assert.equal(markup.includes('Close search'), false)
   assert.equal(markup.includes('Search songs, artists, albums'), false)

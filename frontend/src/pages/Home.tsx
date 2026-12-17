@@ -1,107 +1,171 @@
-import { Play } from 'lucide-react'
+import { Album, ArrowLeft, ArrowRight, ChevronRight, ListMusic, Music2, Play, Search, UserRound } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Artwork, Empty, TrackRow } from '../components/music'
-import { formatBytes, formatHours } from '../format'
+import { Artwork, TrackFavourite, TrackRow } from '../components/music'
 import { usePlayer } from '../player'
 import type { HomePayload } from '../types'
 import { useCachedQuery } from '../useCachedQuery'
 
+const categories = [
+  { label: 'Songs', icon: Music2 },
+  { label: 'Albums', icon: Album },
+  { label: 'Artists', icon: UserRound },
+  { label: 'Playlists', icon: ListMusic },
+]
+
 export function Home() {
   const { data, error } = useCachedQuery<HomePayload>('/api/home')
-  if (!data && error) return <p className="text-gold">{error}</p>
-  if (!data) return <div className="h-64 animate-pulse rounded-3xl bg-card/70" />
-  if (!data.hero) {
-    return (
-      <Empty
-        title={`${data.greeting}.`}
-        body="Search for a song and Reso will keep it on this server. The next play uses the stored copy."
-        action={<Link to="/search" className="inline-flex h-12 items-center rounded-full bg-accent px-6 font-semibold text-white">Search songs</Link>}
-      />
-    )
+  const carousel = useRef<HTMLDivElement>(null)
+  const [slide, setSlide] = useState(0)
+  const recommendations = data?.dailyMix.length ? data.dailyMix : data?.hero?.tracks || []
+  const heroes = recommendations.slice(0, 8)
+  const activeSlide = Math.min(slide, Math.max(0, heroes.length - 1))
+  const albums = data?.weekly.filter((card) => card.kind === 'album') || []
+  const shelf = albums.length ? albums : data?.weekly || []
+  const recent = data?.recent || []
+
+  function showSlide(index: number) {
+    const node = carousel.current
+    if (!node) return
+    node.scrollTo({
+      left: node.clientWidth * index,
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+    })
   }
+
   return (
-    <div className="min-w-0 max-w-full space-y-6">
-      <div className="min-w-0">
-        <p className="text-sm text-mist">{data.greeting}</p>
-        <h1 className="break-words text-3xl font-semibold tracking-tight sm:text-4xl">{data.name}</h1>
-      </div>
-      <section className="grid min-w-0 gap-4 xl:grid-cols-[1.3fr_1fr]">
-        <article className="relative min-h-[220px] min-w-0 overflow-hidden rounded-[2rem] border border-white/5 bg-hero p-5 shadow-lift sm:min-h-[280px] sm:p-7">
-          <p className="text-xs uppercase tracking-[0.18em] text-gold">{data.hero.kicker}</p>
-          <h2 className="mt-3 max-w-full break-words text-3xl font-semibold leading-tight sm:max-w-lg sm:text-4xl">{data.hero.title}</h2>
-          <p className="mt-2 text-mist">{data.hero.subtitle}</p>
-          <button
-            type="button"
-            className="mt-6 inline-flex h-12 items-center gap-2 rounded-full bg-accent px-5 font-semibold text-white"
-            onClick={() => void usePlayer.getState().playTracks(data.hero?.tracks || [], 0)}
+    <main className="home-page">
+      <h1 className="home-title">Listening room</h1>
+      {error && <p role={data ? 'status' : 'alert'} className="text-sm text-gold">{error}</p>}
+      {!data && !error && <div role="status" className="home-loading animate-pulse"><span className="sr-only">Loading music…</span></div>}
+      {heroes.length > 0 && (
+        <section className="home-feature" aria-label="Picked for you">
+          <div
+            ref={carousel}
+            className="hero-carousel"
+            onScroll={(event) => {
+              const node = event.currentTarget
+              if (node.clientWidth) setSlide(Math.round(node.scrollLeft / node.clientWidth))
+            }}
           >
-            <Play size={18} /> Play
-          </button>
-          {data.hero.artworkUrl && (
-            <img src={data.hero.artworkUrl} alt="" className="pointer-events-none absolute -right-6 bottom-0 hidden h-56 w-56 rounded-3xl object-cover opacity-90 sm:block" />
-          )}
-        </article>
-        <article className="min-w-0 rounded-[2rem] bg-card p-5">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-lg font-semibold">On the shelf</h2>
-            <Link to="/library" className="shrink-0 text-sm text-gold">See all</Link>
-          </div>
-          <div className="mt-3 grid min-w-0 grid-cols-2 gap-3">
-            {data.weekly.slice(0, 4).map((card) => (
-              <Link key={card.href} to={card.href} className="min-w-0 overflow-hidden rounded-2xl bg-raised">
-                <Artwork src={card.artworkUrl} title={card.title} className="h-28 w-full rounded-none" />
-                <span className="block px-3 py-2">
-                  <span className="block truncate text-sm font-medium">{card.title}</span>
-                  <span className="block truncate text-xs text-mist">{card.artist}</span>
-                </span>
-              </Link>
+            {heroes.map((track, index) => (
+              <article key={track.id || track.videoId} className="hero-slide" inert={activeSlide !== index}>
+                <div className="hero-copy">
+                  <p className="hero-label">Picked for you</p>
+                  <h2 className="hero-title line-clamp-2">{track.title}</h2>
+                  <p className="hero-artist truncate">{track.artist}</p>
+                  <div className="hero-actions">
+                    <button
+                      type="button"
+                      className="hero-play"
+                      onClick={() => void usePlayer.getState().playTracks(recommendations, index)}
+                    >
+                      <Play size={16} fill="currentColor" />
+                      Play song
+                    </button>
+                    <TrackFavourite track={track} />
+                  </div>
+                </div>
+                <div className="hero-artwork" aria-hidden="true">
+                  <span className="record-grooves" />
+                  <Artwork src={track.artworkUrl} title={track.title} className="hero-cover" />
+                </div>
+              </article>
             ))}
-            {data.weekly.length === 0 && <p className="col-span-2 text-sm text-mist">Albums and artists appear as songs get artwork and titles.</p>}
           </div>
-        </article>
-      </section>
-      <section className="grid min-w-0 gap-4 xl:grid-cols-[1.4fr_0.8fr]">
-        <div className="min-w-0 max-w-full overflow-x-hidden rounded-[2rem] bg-card/80 p-3 sm:p-5">
-          <div className="mb-2 flex items-center justify-between gap-3">
-            <h2 className="text-lg font-semibold">Daily mix</h2>
-            <Link to="/library" className="shrink-0 text-sm text-gold">Library</Link>
-          </div>
-          {data.dailyMix.map((track, index) => (
-            <TrackRow key={track.id} track={track} tracks={data.dailyMix} index={index} showAlbum />
-          ))}
-        </div>
-        <div className="space-y-4">
-          <article className="min-w-0 rounded-[2rem] bg-card p-5">
-            <h2 className="text-lg font-semibold">Your listening</h2>
-            <div className="mt-4 grid grid-cols-3 gap-2">
-              <Stat label="Plays" value={String(data.stats.plays)} />
-              <Stat label="Likes" value={String(data.stats.likes)} />
-              <Stat label="Songs" value={String(data.stats.tracks)} />
+          {heroes.length > 1 && (
+            <div className="feature-navigation">
+              <span aria-live="polite">{activeSlide + 1} / {heroes.length}</span>
+              <button type="button" aria-label="Previous recommendation" disabled={activeSlide === 0} onClick={() => showSlide(activeSlide - 1)}><ArrowLeft size={18} /></button>
+              <button type="button" aria-label="Next recommendation" disabled={activeSlide === heroes.length - 1} onClick={() => showSlide(activeSlide + 1)}><ArrowRight size={18} /></button>
             </div>
-            <p className="mt-3 text-sm text-mist">{formatHours(data.stats.listenedSeconds)} heard in this version of Reso.</p>
-            <Link to="/stats" className="mt-3 inline-flex text-sm text-gold">Statistics</Link>
-          </article>
-          <article className="min-w-0 rounded-[2rem] bg-raised p-5">
-            <h2 className="text-lg font-semibold">Server queue</h2>
-            <p className="mt-2 text-sm text-mist">
-              {data.downloads.active} saving · {data.downloads.queued} waiting · {data.downloads.failed} failed
-            </p>
-            <p className="mt-2 text-sm text-mist">
-              Songs already on the server stream when you press play. {formatBytes(data.storage.musicBytes)} stored · {formatBytes(data.storage.diskFree)} free
-            </p>
-            <Link to="/downloads" className="mt-4 inline-flex h-11 items-center rounded-full bg-accent px-4 text-sm font-semibold text-white">Open queue</Link>
-          </article>
+          )}
+        </section>
+      )}
+      {data && !heroes.length && !shelf.length && !recent.length && (
+        <section className="home-feature">
+          <div className="hero-slide home-empty">
+            <div className="hero-copy">
+              <h2 className="hero-title">Your music starts here</h2>
+              <p className="hero-artist">Find a song to play and start building your library.</p>
+              <div className="hero-actions">
+                <Link to="/search" className="hero-play"><Search size={17} /> Search songs</Link>
+              </div>
+            </div>
+            <div className="hero-artwork" aria-hidden="true"><span className="record-grooves" /></div>
+          </div>
+        </section>
+      )}
+      <nav className="category-scroll" aria-label="Browse your library">
+        {categories.map(({ label, icon: Icon }) => (
+          <Link key={label} to={`/library?filter=${label}`} className="category-chip">
+            <Icon size={18} />
+            {label}
+          </Link>
+        ))}
+      </nav>
+      {(shelf.length > 0 || recent.length > 0) && (
+        <div className={shelf.length && recent.length ? 'home-shelves home-shelves-split' : 'home-shelves'}>
+          {shelf.length > 0 && (
+            <section>
+              <SectionTitle title={albums.length ? 'Albums' : 'From your library'} to={albums.length ? '/library?filter=Albums' : '/library'} />
+              <div className="album-carousel" tabIndex={0} role="group" aria-label={albums.length ? 'Albums' : 'Library collections'}>
+                {shelf.slice(0, 12).map((card) => (
+                  <Link key={card.href} to={card.href} className="album-card">
+                    <Artwork src={card.artworkUrl} title={card.title} className="album-art" />
+                    <h3 className="mt-2 truncate text-sm font-semibold">{card.title}</h3>
+                    <p className="truncate text-xs text-mist">{card.artist}</p>
+                  </Link>
+                ))}
+              </div>
+            </section>
+          )}
+          {recent.length > 0 && (
+            <section>
+              <SectionTitle title="Recently played" to="/stats" />
+              <div className="recent-grid">
+                {recent.slice(0, 24).map((track, index) => (
+                  <button
+                    key={track.id || track.videoId}
+                    type="button"
+                    className="recent-track"
+                    onClick={() => void usePlayer.getState().playTracks(recent, index)}
+                  >
+                    <Artwork src={track.artworkUrl} title={track.title} className="h-9 w-9" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-semibold">{track.title}</span>
+                      <span className="mt-0.5 block truncate text-xs text-mist">{track.artist}</span>
+                    </span>
+                    <Play size={15} className="shrink-0 text-mist" />
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
-      </section>
-    </div>
+      )}
+      {recommendations.length > 0 && (
+        <section>
+          <SectionTitle title="Recommended" to="/explore" />
+          {recommendations.slice(0, 20).map((track, index) => (
+            <TrackRow
+              key={track.id || track.videoId}
+              track={track}
+              tracks={recommendations}
+              index={index}
+            />
+          ))}
+        </section>
+      )}
+    </main>
   )
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function SectionTitle({ title, to }: { title: string; to: string }) {
   return (
-    <div className="rounded-2xl bg-raised px-2 py-3 text-center">
-      <div className="text-lg font-semibold">{value}</div>
-      <div className="text-xs text-mist">{label}</div>
+    <div className="section-title">
+      <h2>{title}</h2>
+      <Link to={to} aria-label={`View all ${title.toLowerCase()}`}>View all <ChevronRight size={16} /></Link>
     </div>
   )
 }

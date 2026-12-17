@@ -1,11 +1,11 @@
 import { MembershipInfo, PremiumBadge } from '../components/Premium'
-import { ChevronDown, Heart, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, Camera, ListMusic, Heart, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Trash2 } from 'lucide-react'
 import { animate, motion, useMotionValue, useTransform } from 'motion/react'
 import { FormEvent, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api'
 import { invalidate, remember } from '../cache'
-import { Artwork, Empty, TrackRow } from '../components/music'
+import { Artwork, ArtworkWash, Empty, TrackRow } from '../components/music'
 import { formatBytes, formatHours, formatTime } from '../format'
 import { isSavedOnDevice, saveOnDevice } from '../offline'
 import { usePlayer } from '../player'
@@ -13,7 +13,7 @@ import { SeekBar } from '../components/PlayerBar'
 import { useSession } from '../session'
 import { useCachedQuery } from '../useCachedQuery'
 import { pageRevision, reloadApp } from '../version'
-import type { HistoryEvent, Playlist, Stats, Track } from '../types'
+import type { HistoryEvent, Playlist, Stats, Track, User } from '../types'
 
 export function AlbumPage() {
   const { name = '' } = useParams()
@@ -118,26 +118,34 @@ function Collection({
   onRemove?: (track: Track) => void
 }) {
   return (
-    <div>
-      <div className="flex flex-wrap items-end gap-4">
-        <Artwork src={artwork} title={title} className="h-28 w-28 sm:h-40 sm:w-40" />
-        <div className="min-w-0 flex-1">
-          <p className="text-xs uppercase tracking-[0.16em] text-gold">{kicker}</p>
-          <h1 className="break-words text-3xl font-semibold sm:text-5xl">{title}</h1>
-          <p className="mt-1 text-mist">{subtitle}</p>
-          {tracks.length > 0 && (
-            <button type="button" className="mt-4 inline-flex h-12 items-center gap-2 rounded-full bg-accent px-5 font-semibold text-white" onClick={() => void usePlayer.getState().playTracks(tracks, 0)}>
-              <Play size={18} /> Play all
-            </button>
-          )}
+    <div className="collection-detail">
+      <div className="collection-hero">
+        <ArtworkWash src={artwork} />
+        <Link to="/library" className="icon-button mb-2 bg-white/5" aria-label="Back to library"><ChevronLeft size={19} /></Link>
+        <div className="collection-heading">
+          <Artwork src={artwork} title={title} className="collection-cover" />
+          <div className="min-w-0">
+            <p className="text-sm text-mist">{kicker}</p>
+            <h1 className="break-words">{title}</h1>
+            <p className="mt-1 text-mist">{subtitle}</p>
+            {tracks.length > 0 && (
+              <button type="button" className="play-primary mt-2 inline-flex h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold" onClick={() => void usePlayer.getState().playTracks(tracks, 0)}>
+                <Play size={15} /> Play all
+              </button>
+            )}
+          </div>
         </div>
       </div>
       {children}
-      <div className="mt-6">
+      <div className="mt-3">
         {tracks.length ? tracks.map((track, index) => (
-          <div key={track.id || track.videoId}>
+          <div key={track.id || track.videoId} className="flex items-center border-b border-white/5">
             <TrackRow track={track} tracks={tracks} index={index} showAlbum />
-            {onRemove && <div className="flex justify-end"><button type="button" className="min-h-11 px-3 text-xs text-mist" onClick={() => onRemove(track)}>Remove</button></div>}
+            {onRemove && (
+              <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-mist hover:bg-white/5 hover:text-paper" aria-label={`Remove ${track.title} from playlist`} title="Remove from playlist" onClick={() => onRemove(track)}>
+                <Trash2 size={15} />
+              </button>
+            )}
           </div>
         )) : <p className="text-sm text-mist">No saved songs in this collection yet.</p>}
       </div>
@@ -145,7 +153,7 @@ function Collection({
   )
 }
 
-function PlayerSheet({ children }: { children: (close: () => void) => ReactNode }) {
+function PlayerSheet({ artwork, children }: { artwork?: string | null; children: (close: () => void) => ReactNode }) {
   const navigate = useNavigate()
   const sheet = useRef<HTMLDivElement>(null)
   const y = useMotionValue(0)
@@ -308,6 +316,7 @@ function PlayerSheet({ children }: { children: (close: () => void) => ReactNode 
       aria-modal="true"
       aria-label="Now playing"
     >
+      <ArtworkWash src={artwork} />
       <div className="mx-auto flex min-h-full max-w-xl flex-col px-4 pb-[max(2rem,env(safe-area-inset-bottom))] pt-[max(0.35rem,env(safe-area-inset-top))]">
         {children(close)}
       </div>
@@ -317,11 +326,13 @@ function PlayerSheet({ children }: { children: (close: () => void) => ReactNode 
 
 function SheetHandle({ close }: { close: () => void }) {
   return (
-    <div data-sheet-handle className="relative mb-1 flex h-12 touch-none items-end">
-      <span className="pointer-events-none absolute left-1/2 top-1.5 h-1.5 w-12 -translate-x-1/2 rounded-full bg-white/30" />
+    <div data-sheet-handle className="player-header relative mb-1 flex h-12 touch-none">
+
       <button type="button" className="grid h-11 w-11 place-items-center" aria-label="Close player" onClick={close}>
         <ChevronDown />
       </button>
+      <div className="text-center"><p className="text-[10px] tracking-[.15em] text-mist">PLAYING FROM</p><p className="text-xs font-medium">Your music</p></div>
+      <Link to="/queue" className="icon-button bg-black/25" aria-label="Open play queue"><ListMusic size={20} /></Link>
     </div>
   )
 }
@@ -351,7 +362,7 @@ export function NowPlaying() {
     setOnDevice(Boolean(track?.id && isSavedOnDevice(track.id)))
   }, [track?.id, track?.favourite])
   return (
-    <PlayerSheet>
+    <PlayerSheet artwork={track?.artworkUrl}>
       {(close) => !track && !pending ? (
         <>
           <SheetHandle close={close} />
@@ -360,13 +371,13 @@ export function NowPlaying() {
       ) : (
         <>
       <SheetHandle close={close} />
-      <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35 }}>
-        <Artwork src={track?.artworkUrl} title={track?.title || 'Reso'} className="mx-auto mt-2 aspect-square h-auto w-full max-w-md rounded-[2rem]" />
+      <motion.div className="player-art" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35 }}>
+        <Artwork src={track?.artworkUrl} title={track?.title || 'Reso'} className="expanded-cover" />
       </motion.div>
-      <div className="mt-6 flex items-start justify-between gap-3">
+      <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="truncate text-2xl font-semibold">{track?.title || pending?.title}</h1>
-          <p className="truncate text-mist">{track?.artist}</p>
+          <h1 className="truncate text-xl font-semibold">{track?.title || pending?.title}</h1>
+          <p className="truncate text-sm text-mist">{track?.artist}</p>
         </div>
         {track?.id && (
           <button
@@ -395,21 +406,21 @@ export function NowPlaying() {
           </button>
         )}
       </div>
-      <div className="mt-4">
+      <div className="mt-2">
         <SeekBar currentTime={currentTime} duration={duration} ranges={ranges} />
         <div className="mt-1 flex justify-between text-xs tabular-nums text-mist">
           <span>{formatTime(currentTime)}</span>
           <span>{formatTime(duration)}</span>
         </div>
       </div>
-      <div className="mt-4 flex items-center justify-center gap-3">
-        <Round label="Shuffle" onClick={() => usePlayer.getState().toggleShuffle()}><Shuffle className={shuffle ? 'text-accent' : ''} /></Round>
+      <div className="mt-3 flex items-center justify-center gap-1.5 sm:gap-2">
+        <Round label="Shuffle" onClick={() => usePlayer.getState().toggleShuffle()}><Shuffle className={shuffle ? 'text-gold' : ''} /></Round>
         <Round label="Previous" onClick={() => usePlayer.getState().previous()}><SkipBack /></Round>
-        <button type="button" className="grid h-16 w-16 place-items-center rounded-full bg-accent text-white" aria-label={playing ? 'Pause' : 'Play'} onClick={() => usePlayer.getState().toggle()}>
-          {playing && !waiting ? <Pause size={28} /> : <Play size={28} className="translate-x-0.5" />}
+        <button type="button" className="play-primary grid h-12 w-12 place-items-center rounded-full" aria-label={playing ? 'Pause' : 'Play'} onClick={() => usePlayer.getState().toggle()}>
+          {playing && !waiting ? <Pause size={22} /> : <Play size={22} className="translate-x-0.5" />}
         </button>
         <Round label="Next" onClick={() => usePlayer.getState().next()}><SkipForward /></Round>
-        <Round label="Repeat" onClick={() => usePlayer.getState().cycleRepeat()}>{repeat === 'one' ? <Repeat1 className="text-accent" /> : <Repeat className={repeat === 'all' ? 'text-accent' : ''} />}</Round>
+        <Round label="Repeat" onClick={() => usePlayer.getState().cycleRepeat()}>{repeat === 'one' ? <Repeat1 className="text-gold" /> : <Repeat className={repeat === 'all' ? 'text-gold' : ''} />}</Round>
       </div>
       {(error || pending || (waiting && playing)) && <p className="mt-3 text-center text-sm text-gold">{error || (pending ? `Downloading · ${pending.progress}%` : 'Buffering…')}</p>}
       {note && <p className="mt-2 text-center text-sm text-mist">{note}</p>}
@@ -471,8 +482,8 @@ export function NowPlaying() {
         const upcoming = [...manual, ...suggested]
         if (!upcoming.length) return null
         return (
-          <div className="mt-6">
-            <h2 className="mb-2 text-sm uppercase tracking-[0.14em] text-lavender">Up next</h2>
+          <div className="player-up-next mt-6">
+            <h2 className="mb-3 text-xl font-bold">Up Next</h2>
             {upcoming.map((item) => {
               const track = queue[item]
               if (!track) return null
@@ -493,7 +504,7 @@ export function NowPlaying() {
 }
 
 function Round({ children, label, onClick }: { children: ReactNode; label: string; onClick: () => void }) {
-  return <button type="button" className="grid h-12 w-12 place-items-center rounded-full" aria-label={label} onClick={onClick}>{children}</button>
+  return <button type="button" className="grid h-11 w-11 place-items-center rounded-full [&>svg]:h-5 [&>svg]:w-5" aria-label={label} onClick={onClick}>{children}</button>
 }
 
 export function QueuePage() {
@@ -501,7 +512,7 @@ export function QueuePage() {
   const index = usePlayer((state) => state.index)
   return (
     <div>
-      <h1 className="mb-4 text-3xl font-semibold">Play queue</h1>
+      <h1 className="mb-3 text-xl font-semibold">Play queue</h1>
       {queue.length === 0 && <Empty title="Queue is empty" body="Play a song or an album and the upcoming tracks land here." />}
       {queue.map((track, item) => (
         <div key={`${track.videoId}-${item}`}>
@@ -525,7 +536,7 @@ export function StatsPage() {
   const history = data?.history ?? []
   return (
     <div className="space-y-4">
-      <h1 className="text-3xl font-semibold">Statistics</h1>
+      <h1 className="text-xl font-bold">Recently Played</h1>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Tile label="Plays" value={String(stats?.plays ?? '…')} />
         <Tile label="Likes" value={String(stats?.likes ?? '…')} />
@@ -601,7 +612,7 @@ export function SettingsPage() {
   }
   return (
     <form onSubmit={(event) => void save(event)} className="mx-auto max-w-lg space-y-4">
-      <h1 className="text-3xl font-semibold">Settings</h1>
+      <h1 className="text-xl font-bold">Settings and privacy</h1>
       <MembershipInfo />
       <Link to="/account" className="block text-sm text-gold">Account & membership details →</Link>
       <label className="block text-sm text-mist">
@@ -646,29 +657,133 @@ export function ProfilePage() {
   const { data } = useCachedQuery<{ stats: Stats }>('/api/me')
   const stats = data?.stats ?? null
   const [confirm, setConfirm] = useState(false)
+  const photoInput = useRef<HTMLInputElement>(null)
+  const [uploading, setUploading] = useState(false)
+  const [photoMessage, setPhotoMessage] = useState('')
+  async function uploadPhoto(file: File) {
+    setUploading(true)
+    setPhotoMessage('')
+    try {
+      const bitmap = await createImageBitmap(file)
+      const scale = Math.min(1, 512 / Math.max(bitmap.width, bitmap.height))
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+      const context = canvas.getContext('2d')
+      if (!context) {
+        bitmap.close()
+        throw new Error('Could not prepare your photo.')
+      }
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+      bitmap.close()
+      const result = await api<{ user: User }>('/api/account/avatar', {
+        method: 'POST',
+        body: JSON.stringify({ imageBase64: canvas.toDataURL('image/jpeg', 0.86) }),
+      })
+      useSession.getState().setUser(result.user)
+      invalidate(['/api/me', '/api/settings'])
+      setPhotoMessage('Profile photo updated.')
+    } catch (reason) {
+      setPhotoMessage(reason instanceof Error ? reason.message : 'Could not upload your photo.')
+    } finally {
+      setUploading(false)
+    }
+  }
   return (
-    <div className="mx-auto max-w-lg space-y-4">
-      <div className="rounded-[2rem] bg-card p-6 text-center">
-        <div className="mx-auto grid h-20 w-20 place-items-center rounded-full bg-accent text-3xl font-semibold text-white">{(user?.displayName || 'M').slice(0, 1).toUpperCase()}</div>
-        <h1 className="mt-3 text-2xl font-semibold">{user?.displayName}</h1>
+    <div className="profile-page mx-auto space-y-4">
+      <div className="py-2">
+        <div className="mb-4 flex items-center gap-4">
+          <button
+            type="button"
+            className="relative"
+            disabled={uploading}
+            aria-label="Change profile photo"
+            onClick={() => photoInput.current?.click()}
+          >
+            <span className="profile-avatar h-[84px] w-[84px] text-3xl">
+              {user?.avatarUrl ? (
+                <img src={user.avatarUrl} alt="Profile picture" />
+              ) : (
+                (user?.displayName || 'R').slice(0, 1).toUpperCase()
+              )}
+            </span>
+            <span className="absolute bottom-0 right-0 grid h-7 w-7 place-items-center rounded-full border border-white/25 bg-card">
+              <Camera size={15} />
+            </span>
+          </button>
+          <button
+            type="button"
+            className="h-[38px] rounded-full bg-white/10 px-4 text-[13px] font-semibold"
+            disabled={uploading}
+            onClick={() => photoInput.current?.click()}
+          >
+            {uploading ? 'Uploading…' : 'Edit photo'}
+          </button>
+          <input
+            ref={photoInput}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            aria-label="Choose profile photo"
+            onChange={(event) => {
+              const file = event.target.files?.[0]
+              if (file) void uploadPhoto(file)
+              event.target.value = ''
+            }}
+          />
+        </div>
+        {photoMessage && (
+          <p role="status" className="text-sm text-gold">
+            {photoMessage}
+          </p>
+        )}
+        <h1 className="mt-3 text-xl font-bold">{user?.displayName}</h1>
         <p className="text-mist">@{user?.username}</p>
         <PremiumBadge className="mt-3" />
       </div>
       <div className="grid grid-cols-3 gap-2">
-        <Tile label="Songs" value={String(stats?.tracks ?? '0')} />
-        <Tile label="Likes" value={String(stats?.likes ?? '0')} />
-        <Tile label="Plays" value={String(stats?.plays ?? '0')} />
+        <div className="profile-stat">{stats?.tracks ?? 0} Songs</div>
+        <div className="profile-stat">{stats?.likes ?? 0} Likes</div>
+        <div className="profile-stat">{stats?.plays ?? 0} Plays</div>
       </div>
-      <Link to="/settings" className="block rounded-2xl bg-card px-4 py-4">Settings</Link>
-      <Link to="/stats" className="block rounded-2xl bg-card px-4 py-4">Listening history</Link>
+      <Link to="/account" className="profile-action">
+        Account
+        <ChevronRight size={20} />
+      </Link>
+      <Link to="/settings" className="profile-action">
+        Settings and privacy
+        <ChevronRight size={20} />
+      </Link>
+      <Link to="/stats" className="profile-action">
+        Listening history
+        <ChevronRight size={20} />
+      </Link>
       {!confirm ? (
-        <button type="button" className="h-12 w-full rounded-full bg-[#47122D] font-semibold" onClick={() => setConfirm(true)}>Log out</button>
+        <button
+          type="button"
+          className="h-12 w-full rounded-full bg-[#47122D] font-semibold"
+          onClick={() => setConfirm(true)}
+        >
+          Log out
+        </button>
       ) : (
         <div className="rounded-3xl bg-side p-4">
           <p>Log out of Reso on this browser?</p>
           <div className="mt-3 flex gap-2">
-            <button type="button" className="h-11 flex-1 rounded-full bg-white/5" onClick={() => setConfirm(false)}>Stay</button>
-            <button type="button" className="h-11 flex-1 rounded-full bg-accent font-semibold text-white" onClick={() => void logout().then(() => navigate('/welcome'))}>Log out</button>
+            <button
+              type="button"
+              className="h-11 flex-1 rounded-full bg-white/5"
+              onClick={() => setConfirm(false)}
+            >
+              Stay
+            </button>
+            <button
+              type="button"
+              className="h-11 flex-1 rounded-full bg-accent font-semibold text-white"
+              onClick={() => void logout().then(() => navigate('/welcome'))}
+            >
+              Log out
+            </button>
           </div>
         </div>
       )}

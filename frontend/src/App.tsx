@@ -82,8 +82,8 @@ function Routed() {
         <Route element={<RequireAuth />}>
           <Route path="admin/:section?" element={<Suspense fallback={<div className="p-8 text-mist">Opening administration…</div>}><AdminPage /></Suspense>} />
           <Route path="subscription" element={<Navigate to="/" replace />} />
-          <Route path="account" element={<AccountPage />} />
           <Route element={<Shell />}>
+            <Route path="account" element={<AccountPage />} />
             <Route index element={<Home />} />
             <Route path="explore" element={<Explore />} />
             <Route path="search" element={<SearchPage />} />

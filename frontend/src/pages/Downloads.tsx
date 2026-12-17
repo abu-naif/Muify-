@@ -60,12 +60,11 @@ export function DownloadsPage() {
   if (!ready && !error) return <div className="h-64 animate-pulse rounded-3xl bg-card/70" />
 
   return (
-    <div className="min-w-0 max-w-full space-y-4">
+    <div className="downloads-page min-w-0 max-w-full space-y-3">
       <div>
-        <h1 className="text-3xl font-semibold">Downloads</h1>
-        <p className="text-sm text-mist">Songs already on the server play from there and buffer as they stream. This list is only what the server is still fetching.</p>
+        <h1 className="text-xl font-bold">Downloads</h1>
       </div>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+      <div className="flex gap-2 overflow-x-auto pb-1">
         {tabs.map((item) => {
           const Icon = item.icon
           const active = tab === item.id
@@ -74,7 +73,7 @@ export function DownloadsPage() {
               key={item.id}
               type="button"
               aria-pressed={active}
-              className={`flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl px-3 text-sm font-medium ${active ? 'bg-accent text-white' : 'bg-white/5 text-mist'}`}
+              className={`flex min-h-9 shrink-0 items-center justify-center gap-2 rounded-full px-4 text-sm font-medium ${active ? 'bg-accent text-white' : 'bg-white/5 text-mist'}`}
               onClick={() => setTab(item.id)}
             >
               <Icon size={16} className="shrink-0" />

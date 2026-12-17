@@ -112,13 +112,12 @@ export function JamPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6 px-4 py-6 lg:px-8">
+    <div className="jam-page mx-auto max-w-4xl space-y-6 py-3">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <p className="text-xs font-medium uppercase tracking-[0.18em] text-gold">Live Listening</p>
-          <h1 className="mt-1 flex items-center gap-3 text-3xl font-bold text-paper">
+          <h1 className="mt-1 flex items-center gap-2 text-xl font-bold text-paper">
             <Radio className="text-accent" size={28} />
-            Jam Session
+            Jamming
           </h1>
           <p className="mt-1 text-sm text-mist">Listen in real-time sync with friends across Web and Android.</p>
         </div>

@@ -1,11 +1,20 @@
-import '@fontsource/outfit/400.css'
-import '@fontsource/outfit/500.css'
-import '@fontsource/outfit/600.css'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import { App } from './App'
+import '@fontsource/outfit/latin-400.css'
+import '@fontsource/outfit/latin-500.css'
+import '@fontsource/outfit/latin-600.css'
+import '@fontsource/outfit/latin-700.css'
 import './index.css'
+import './apk.css'
+
+try {
+  const appearance = JSON.parse(localStorage.getItem('reso-appearance') || '{}')
+  document.documentElement.dataset.theme =
+    appearance.theme === 'ash_plum' || appearance.theme === 'black_purple' ? appearance.theme : 'warm_rose'
+  document.documentElement.dataset.moving = String(appearance.moving !== false)
+} catch {}
 
 let pullStartY = 0
 document.addEventListener('touchstart', (event) => {

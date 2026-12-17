@@ -1,10 +1,12 @@
-import { ListMusic, Pause, Play, Radio, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume2, VolumeX } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { Heart, ListMusic, Pause, Play, Radio, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume2, VolumeX } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { api } from '../api'
+import { invalidate } from '../cache'
 import { Link, useLocation } from 'react-router-dom'
 import { formatTime } from '../format'
 import { useJam } from '../jam'
 import { usePlayer, type BufferRange } from '../player'
-import { Artwork } from './music'
+import { Artwork, ArtworkWash } from './music'
 
 export function SeekBar({ currentTime, duration, ranges }: { currentTime: number; duration: number; ranges: BufferRange[] }) {
   const ratio = (value: number) => (duration > 0 ? Math.min(100, Math.max(0, (value / duration) * 100)) : 0)
@@ -59,37 +61,38 @@ export function PlayerBar() {
   const here = useLocation()
   if (!track && !pending) return null
   return (
-    <footer className="hidden h-[92px] shrink-0 items-center gap-4 border-t border-white/10 bg-player px-4 lg:flex">
-      <Link to="/now" state={{ background: here }} className="flex min-w-0 w-64 items-center gap-3">
-        <Artwork src={track?.artworkUrl} title={track?.title || pending?.title || 'Reso'} className="h-14 w-14" />
+    <footer className="playback-dock hidden min-h-[64px] shrink-0 items-center gap-3 border-t border-white/10 px-3 py-1 lg:flex">
+      <ArtworkWash src={track?.artworkUrl} />
+      <Link to="/now" state={{ background: here }} className="flex min-w-0 w-52 items-center gap-2">
+        <Artwork src={track?.artworkUrl} title={track?.title || pending?.title || 'Reso'} className="h-9 w-9" />
         <span className="min-w-0">
-          <span className="block truncate font-medium">{track?.title || pending?.title}</span>
-          <span className="block truncate text-sm text-mist">{track?.artist || pending?.status}</span>
+          <span className="block truncate text-sm font-medium">{track?.title || pending?.title}</span>
+          <span className="block truncate text-xs text-mist">{track?.artist || pending?.status}</span>
           {upNext && <span className="block truncate text-xs text-lavender">Up next · {upNext.title}</span>}
         </span>
       </Link>
       <div className="min-w-0 flex-1">
-        <div className="flex items-center justify-center gap-2">
+        <div className="flex items-center justify-center gap-1">
           <IconButton label={shuffle ? 'Shuffle on' : 'Shuffle off'} pressed={shuffle} onClick={() => usePlayer.getState().toggleShuffle()}>
-            <Shuffle size={18} className={shuffle ? 'text-accent' : ''} />
+            <Shuffle size={18} className={shuffle ? 'text-gold' : ''} />
           </IconButton>
           <IconButton label="Previous" onClick={() => usePlayer.getState().previous()}><SkipBack size={20} /></IconButton>
-          <button type="button" className="grid h-12 w-12 place-items-center rounded-full bg-accent text-white" aria-label={playing ? 'Pause' : 'Play'} onClick={() => usePlayer.getState().toggle()}>
+          <button type="button" className="play-primary grid h-9 w-9 place-items-center rounded-full" aria-label={playing ? 'Pause' : 'Play'} onClick={() => usePlayer.getState().toggle()}>
             {playing && !waiting ? <Pause size={22} /> : <Play size={22} className="translate-x-px" />}
           </button>
           <IconButton label="Next" onClick={() => usePlayer.getState().next()}><SkipForward size={20} /></IconButton>
           <IconButton label={`Repeat ${repeat}`} pressed={repeat !== 'off'} onClick={() => usePlayer.getState().cycleRepeat()}>
-            {repeat === 'one' ? <Repeat1 size={18} className="text-accent" /> : <Repeat size={18} className={repeat === 'all' ? 'text-accent' : ''} />}
+            {repeat === 'one' ? <Repeat1 size={18} className="text-gold" /> : <Repeat size={18} className={repeat === 'all' ? 'text-gold' : ''} />}
           </IconButton>
         </div>
-        <div className="mt-1 flex items-center gap-3 text-xs tabular-nums text-mist">
+        <div className="mx-auto mt-1 flex max-w-xl items-center gap-3 text-xs tabular-nums text-mist">
           <span className="w-10 text-right">{formatTime(currentTime)}</span>
           <SeekBar currentTime={currentTime} duration={duration} ranges={ranges} />
           <span className="w-10">{formatTime(duration)}</span>
         </div>
         {(error || pending || (waiting && playing)) && <p className="truncate text-center text-xs text-gold">{error || (pending ? `${pending.status} · ${pending.progress}%` : 'Buffering…')}</p>}
       </div>
-      <div className="flex w-64 items-center gap-2">
+      <div className="flex w-52 items-center gap-1">
         <Link to={jamRoom ? `/jam/${jamRoom.code}` : '/jam'} className={`grid h-11 w-11 place-items-center rounded-full hover:text-paper ${jamRoom ? 'text-accent' : 'text-mist'}`} aria-label="Jam session"><Radio size={18} /></Link>
         <Link to="/queue" className="grid h-11 w-11 place-items-center rounded-full text-mist hover:text-paper" aria-label="Play queue"><ListMusic size={18} /></Link>
         <button type="button" className="grid h-11 w-11 place-items-center text-mist" aria-label={volume === 0 ? 'Unmute' : 'Mute'} onClick={() => usePlayer.getState().setVolume(volume === 0 ? 0.8 : 0)}>
@@ -103,7 +106,6 @@ export function PlayerBar() {
 
 export function MiniPlayer({ count = 0, docked = false }: { count?: number; docked?: boolean }) {
   const track = usePlayer((state) => state.queue[state.index] ?? null)
-  const upNext = useUpNext()
   const playing = usePlayer((state) => state.playing)
   const pending = usePlayer((state) => state.pending)
   const error = usePlayer((state) => state.error)
@@ -111,26 +113,96 @@ export function MiniPlayer({ count = 0, docked = false }: { count?: number; dock
   const currentTime = usePlayer((state) => state.currentTime)
   const duration = usePlayer((state) => state.duration || track?.duration || 0)
   const ranges = usePlayer((state) => state.bufferedRanges)
-  const jamRoom = useJam((state) => state.room)
   const here = useLocation()
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
   if (!track && !pending) return null
   return (
-    <div className={docked ? 'mx-2 mb-1 shrink-0 overflow-hidden rounded-2xl border border-white/10 bg-player shadow-lift lg:hidden' : 'fixed inset-x-2 bottom-[4.6rem] z-30 overflow-hidden rounded-2xl border border-white/10 bg-player shadow-lift lg:hidden'} style={docked ? undefined : { marginBottom: 'env(safe-area-inset-bottom)' }}>
-      <div className="px-3 pt-2">
-        <SeekBar currentTime={currentTime} duration={duration || pending?.progress || 0} ranges={ranges} />
-      </div>
-      <div className="flex items-center gap-3 px-3 py-2">
-        <Link to="/now" state={{ background: here }} className="flex min-w-0 flex-1 items-center gap-3">
-          <Artwork src={track?.artworkUrl} title={track?.title || 'Reso'} className="h-11 w-11" />
+    <div
+      className={
+        docked
+          ? 'apk-mini-player shrink-0 relative lg:hidden'
+          : 'apk-mini-player fixed inset-x-2 bottom-[4rem] z-30 lg:hidden'
+      }
+      style={docked ? undefined : { marginBottom: 'env(safe-area-inset-bottom)' }}
+    >
+      <div className="flex items-center gap-1.5 px-2">
+        <Link
+          to="/now"
+          state={{ background: here }}
+          className="flex min-h-11 min-w-0 flex-1 items-center gap-2"
+        >
+          <Artwork src={track?.artworkUrl} title={track?.title || 'Reso'} className="mini-art" />
           <span className="min-w-0">
-            <span className="block truncate text-sm font-medium">{track?.title || pending?.title}</span>
-            <span className="block truncate text-xs text-mist">{error || (pending ? `${pending.status} ${pending.progress}%` : waiting && playing ? 'Buffering…' : upNext ? `Up next · ${upNext.title}` : track?.artist)}</span>
+            <span className="block truncate text-sm font-medium">
+              {track?.title || pending?.title}
+            </span>
+            <span className="block truncate text-xs text-paper/90">
+              {note ||
+                error ||
+                (pending
+                  ? `${pending.status} ${pending.progress}%`
+                  : waiting && playing
+                    ? 'Buffering…'
+                    : track?.artist)}
+            </span>
           </span>
         </Link>
-        {count > 0 && <Link to="/downloads" className="text-xs text-gold">{count}</Link>}
-        <button type="button" className="grid h-11 w-11 place-items-center rounded-full bg-accent text-white" aria-label={playing ? 'Pause' : 'Play'} onClick={() => usePlayer.getState().toggle()}>
-          {playing ? <Pause size={18} /> : <Play size={18} className="translate-x-px" />}
+        {count > 0 && (
+          <Link to="/downloads" className="text-xs text-gold">
+            {count}
+          </Link>
+        )}
+        {track?.id && (
+          <button
+            type="button"
+            className="icon-button text-paper"
+            aria-label={track.favourite ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
+            disabled={busy}
+            onClick={() => {
+              setBusy(true)
+              void api<{ favourite: boolean }>(`/api/favourites/${track.id}`, { method: 'POST' })
+                .then((result) => {
+                  usePlayer.setState((state) => ({
+                    queue: state.queue.map((item) =>
+                      item.id === track.id ? { ...item, favourite: result.favourite } : item,
+                    ),
+                  }))
+                  invalidate(['/api/favourites', '/api/home', '/api/tracks', '/api/me'])
+                  setNote('')
+                })
+                .catch((reason) =>
+                  setNote(reason instanceof Error ? reason.message : 'Could not save.'),
+                )
+                .finally(() => setBusy(false))
+            }}
+          >
+            <Heart
+              size={18}
+              className={track.favourite ? 'text-gold' : ''}
+              fill={track.favourite ? 'currentColor' : 'none'}
+            />
+          </button>
+        )}
+        <button
+          type="button"
+          className="icon-button mini-play-toggle text-white"
+          aria-label={playing ? 'Pause' : 'Play'}
+          onClick={() => usePlayer.getState().toggle()}
+        >
+          {playing ? (
+            <Pause size={20} fill="currentColor" />
+          ) : (
+            <Play size={20} fill="currentColor" />
+          )}
         </button>
+      </div>
+      <div className="px-2.5">
+        <SeekBar
+          currentTime={currentTime}
+          duration={duration || pending?.progress || 0}
+          ranges={ranges}
+        />
       </div>
     </div>
   )
@@ -138,7 +210,7 @@ export function MiniPlayer({ count = 0, docked = false }: { count?: number; dock
 
 function IconButton({ children, label, onClick, pressed = false }: { children: ReactNode; label: string; onClick: () => void; pressed?: boolean }) {
   return (
-    <button type="button" className="grid h-11 w-11 place-items-center rounded-full text-paper hover:bg-white/5" aria-label={label} aria-pressed={pressed} onClick={onClick}>
+    <button type="button" className="grid h-9 w-9 place-items-center rounded-full text-paper hover:bg-white/5" aria-label={label} aria-pressed={pressed} onClick={onClick}>
       {children}
     </button>
   )

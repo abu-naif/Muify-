@@ -1,4 +1,4 @@
-import { ChevronLeft } from 'lucide-react'
+import { ChevronLeft, Search as SearchIcon, X } from 'lucide-react'
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
@@ -39,6 +39,7 @@ export function SearchPage({ onClose, active = true }: { onClose?: () => void; a
   const [details, setDetails] = useState<{ key: string; payload: Payload } | null>(null)
   const [error, setError] = useState('')
   const [tab, setTab] = useState('All')
+  const [focused, setFocused] = useState(false)
   const userId = useSession((state) => state.user?.id || '')
 
   const queryText = text.trim().replace(/\s+/g, ' ')
@@ -57,8 +58,7 @@ export function SearchPage({ onClose, active = true }: { onClose?: () => void; a
   }, [initial, onSearch])
 
   useEffect(() => {
-    if (active) field.current?.focus()
-    else field.current?.blur()
+    if (!active) field.current?.blur()
   }, [active])
 
   useEffect(() => {
@@ -146,36 +146,42 @@ export function SearchPage({ onClose, active = true }: { onClose?: () => void; a
   }
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-ink">
+    <div className={`search-page flex h-full min-h-0 min-w-0 flex-1 flex-col ${focused || text ? 'search-active' : ''}`}>
+      <h1 className="search-heading">Search</h1>
       <div className="app-header flex items-center gap-2">
-        <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white/5 text-paper" aria-label="Close search" onClick={close}>
+        <button type="button" className="icon-button text-paper" aria-label="Close search" onClick={close}>
           <ChevronLeft size={22} />
         </button>
         <form className="min-w-0 flex-1" onSubmit={(event) => void playLink(event)}>
-          <label className="block min-w-0">
+          <div className="search-field">
+            <SearchIcon size={22} className="shrink-0 text-mist" />
             <span className="sr-only">Search</span>
             <input
               ref={field}
+              aria-label="Songs, artists, albums"
               value={text}
               onChange={(event) => setText(event.target.value)}
-              placeholder="Songs, artists, albums"
-              className="h-12 w-full min-w-0 rounded-full border border-white/10 bg-card px-4 text-base outline-none focus:border-accent"
+              placeholder="What do you want to listen to?"
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              className="text-base"
               enterKeyHint="search"
               autoComplete="off"
             />
-          </label>
+            {text && <button type="button" className="icon-button h-8 w-8" aria-label="Clear search" onClick={() => { setText(''); setParams({}); field.current?.focus() }}><X size={18} /></button>}
+          </div>
         </form>
       </div>
-      <div className="page-scroll scroll-thin min-h-0 flex-1 space-y-5 overflow-y-auto">
-      <div className="grid grid-cols-4 gap-2">
+      <div className="page-scroll scroll-thin min-h-0 flex-1 space-y-3 overflow-y-auto">
+      {text.trim() && <div className="flex gap-2">
         {['All', 'Songs', 'Artists', 'Albums'].map((item) => (
           <Pill key={item} className="w-full px-1" active={tab === item} onClick={() => setTab(item)}>{item}</Pill>
         ))}
-      </div>
+      </div>}
       {error && <p className="text-sm text-gold">{error}</p>}
       {current?.catalogue?.error && <p className="text-sm text-gold">{current.catalogue.error}</p>}
       {data?.error && <p className="text-sm text-gold">{data.error}</p>}
-      {!text.trim() && <p className="text-mist">Saved songs are listed first, then results from YouTube Music.</p>}
+      {!text.trim() && <Discover onChoose={value => { setText(value); field.current?.focus() }} />}
       {searchable && !songsReady && <p className="text-sm text-mist">Looking for songs…</p>}
       {(tab === 'All' || tab === 'Songs') && local.length > 0 && (
         <section>
@@ -227,7 +233,7 @@ export function Explore() {
   const genres = ['Lo-fi', 'Jazz', 'Piano', 'Ambient', 'Soul', 'Focus']
   return (
     <div className="min-w-0 max-w-full space-y-6">
-      <h1 className="text-3xl font-semibold">Explore</h1>
+      <h1 className="text-xl font-semibold">Explore</h1>
       <div className="flex flex-wrap gap-2">
         {genres.map((genre) => (
           <Link key={genre} to={`/search?q=${encodeURIComponent(genre)}`} className="inline-flex min-h-11 items-center rounded-full bg-white/5 px-4 text-sm text-mist hover:text-paper">{genre}</Link>
@@ -263,6 +269,49 @@ export function Explore() {
           </div>
         </section>
       )}
+    </div>
+  )
+}
+
+function Discover({ onChoose }: { onChoose: (value: string) => void }) {
+  const categories = [
+    ['Live Events', 'live_events'],
+    ['Desi', 'desi'],
+    ['Love', 'love'],
+    ['Instrumental', 'instrumental'],
+    ['Acoustic', 'acoustic'],
+    ['Chill', 'chill'],
+    ['Hip Hop', 'hiphop'],
+    ['Workout', 'workout'],
+  ]
+  return (
+    <div className="space-y-7 pt-3">
+      <section className="discover-section">
+        <h2>Discover Something New</h2>
+        <div className="flex flex-wrap gap-2">
+          {['Reggae', 'Pop', 'Jazz', 'Peaceful', 'Soothing', 'Soft', 'Hip Hop'].map((tag) => (
+            <button key={tag} type="button" className="discover-tag" onClick={() => onChoose(tag)}>
+              {tag}
+            </button>
+          ))}
+        </div>
+      </section>
+      <section className="discover-section">
+        <h2>Browse all</h2>
+        <div className="browse-grid">
+          {categories.map(([label, image]) => (
+            <button
+              key={label}
+              type="button"
+              className="browse-card text-left"
+              onClick={() => onChoose(label)}
+            >
+              <img src={`/images/browse/browse_${image}.jpg`} alt="" loading="lazy" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+      </section>
     </div>
   )
 }

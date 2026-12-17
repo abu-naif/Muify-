@@ -36,18 +36,59 @@ function useAuthConfig(): AuthConfig {
 export function Welcome() {
   const user = useSession((state) => state.user)
   const config = useAuthConfig()
+  const [page, setPage] = useState(0)
+  const pages = [
+    {
+      lead: 'Your music,',
+      highlight: 'anywhere.',
+      body: 'A private, self-hosted music experience. Stream, organize, and enjoy your collection across all your devices.',
+    },
+    {
+      lead: 'One library,',
+      highlight: 'every device.',
+      body: 'Desktop and Android play the same songs from this server.',
+    },
+    {
+      lead: 'Search once,',
+      highlight: 'keep it here.',
+      body: 'Find a song and Reso stores it for the next time you press play.',
+    },
+  ]
   if (user) return <Navigate to="/" replace />
   return (
-    <main className="grid h-full overflow-auto place-items-center px-5 py-10">
-      <div className="w-full max-w-md text-center">
-        <Mark className="mx-auto h-16 w-16" />
-        <p className="mt-6 text-sm uppercase tracking-[0.22em] text-gold">Self-hosted music</p>
-        <h1 className="mt-3 text-5xl font-semibold tracking-tight">Reso</h1>
-        <p className="mt-4 text-mist">Search, keep, and play your music on this server. Desktop and Android use the same library.</p>
-        <Link to="/login" className="mt-8 flex h-12 items-center justify-center rounded-full bg-accent font-semibold text-white">Sign in</Link>
+    <main className="welcome-screen auth-screen">
+      <div className="welcome-content">
+        <div className="welcome-brand flex items-center gap-2"><Mark /> Reso</div>
+        <div className="welcome-copy">
+          <h1>
+            {pages[page].lead}
+            <br />
+            {pages[page].highlight}
+          </h1>
+          <p>{pages[page].body}</p>
+        </div>
+        <div className="welcome-dots" aria-label="Welcome pages">
+          {pages.map((copy, index) => (
+            <button
+              key={copy.lead}
+              type="button"
+              aria-label={`Show welcome page ${index + 1}`}
+              aria-current={page === index ? 'true' : undefined}
+              onClick={() => setPage(index)}
+            />
+          ))}
+        </div>
         {config.registrationEnabled && (
-          <Link to="/signup" className="mt-3 flex h-12 items-center justify-center rounded-full border border-white/10 font-medium">Create account</Link>
+          <Link to="/signup" className="primary-button w-full">
+            Create account
+          </Link>
         )}
+        <Link
+          to="/login"
+          className={`mt-3 flex h-[52px] items-center justify-center rounded-full font-medium ${config.registrationEnabled ? 'border border-white/10 bg-card/80' : 'bg-accent'}`}
+        >
+          Sign in
+        </Link>
       </div>
     </main>
   )
@@ -99,9 +140,9 @@ export function Auth({ mode }: { mode: 'login' | 'signup' }) {
 
   if (mode === 'signup' && !config.registrationEnabled) {
     return (
-      <main className="grid h-full overflow-auto place-items-center px-5 py-10">
-        <div className="w-full max-w-md rounded-[2rem] bg-side p-6 text-center shadow-lift sm:p-8">
-          <Mark className="mx-auto h-12 w-12" />
+      <main className="auth-screen grid h-full overflow-auto place-items-center px-5 py-10">
+        <div className="auth-card w-full max-w-md text-center">
+          <p className="flex items-center justify-center gap-2 text-lg font-semibold"><Mark /> Reso</p>
           <h1 className="mt-4 text-3xl font-semibold">Sign-up disabled</h1>
           <p className="mt-2 text-sm text-mist">New account registration is currently disabled by the administrator.</p>
           <Link to="/login" className="mt-6 flex h-12 items-center justify-center rounded-full bg-accent font-semibold text-white">Sign in</Link>
@@ -111,9 +152,9 @@ export function Auth({ mode }: { mode: 'login' | 'signup' }) {
   }
 
   return (
-    <main className="grid h-full overflow-auto place-items-center px-5 py-10">
-      <form onSubmit={(event) => void submit(event)} className="w-full max-w-md rounded-[2rem] bg-side p-6 shadow-lift sm:p-8">
-        <Mark className="mx-auto h-12 w-12" />
+    <main className="auth-screen grid h-full overflow-auto place-items-center px-5 py-10">
+      <form onSubmit={(event) => void submit(event)} className="auth-card w-full max-w-md">
+        <p className="flex items-center justify-center gap-2 text-lg font-semibold"><Mark /> Reso</p>
         <h1 className="mt-4 text-center text-3xl font-semibold">{mode === 'login' ? 'Welcome back' : 'Create account'}</h1>
         <p className="mt-2 text-center text-sm text-mist">
           {mode === 'login'
@@ -126,9 +167,9 @@ export function Auth({ mode }: { mode: 'login' | 'signup' }) {
           {mode === 'signup' && (
             <Field label="Name" value={displayName} onChange={setDisplayName} autoComplete="name" />
           )}
-          {mode === 'signup' && <label className="block text-sm text-mist">Email (optional)<input value={email} onChange={e => setEmail(e.target.value)} type="email" maxLength={254} autoComplete="email" className="mt-1 h-12 w-full rounded-2xl border border-white/10 bg-black/25 px-4 text-paper outline-none focus:border-accent" /></label>}
+          {mode === 'signup' && <label className="block text-sm text-mist">Email (optional)<input value={email} onChange={e => setEmail(e.target.value)} type="email" maxLength={254} autoComplete="email" className="mt-1 h-12 w-full rounded-xl border border-white/15 bg-white/[.02] px-4 text-paper outline-none focus:border-accent" /></label>}
           <Field label="Username" value={username} onChange={setUsername} autoComplete="username" />
-          {mode === 'login' && <label className="block text-sm text-mist">Authenticator code (if enabled)<input value={otp} onChange={e => setOtp(e.target.value)} inputMode="numeric" autoComplete="one-time-code" maxLength={6} className="mt-1 h-12 w-full rounded-2xl border border-white/10 bg-black/25 px-4 text-paper outline-none focus:border-accent" /></label>}
+          {mode === 'login' && <label className="block text-sm text-mist">Authenticator code (if enabled)<input value={otp} onChange={e => setOtp(e.target.value)} inputMode="numeric" autoComplete="one-time-code" maxLength={6} className="mt-1 h-12 w-full rounded-xl border border-white/15 bg-white/[.02] px-4 text-paper outline-none focus:border-accent" /></label>}
           {mode === 'signup' && config.invitationRequired && (
             <Field label="Invitation code" value={invitation} onChange={setInvitation} autoComplete="off" />
           )}
@@ -171,7 +212,7 @@ function Field({
         autoComplete={autoComplete}
         required
         onChange={(event) => onChange(event.target.value)}
-        className="mt-1 h-12 w-full rounded-2xl border border-white/10 bg-black/25 px-4 text-paper outline-none focus:border-accent"
+        className="mt-1 h-12 w-full rounded-xl border border-white/15 bg-white/[.02] px-4 text-paper outline-none focus:border-accent"
       />
     </label>
   )

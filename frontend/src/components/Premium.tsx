@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { Crown, LogOut, RefreshCw, Check, Music2, Compass, ListMusic, Smartphone, ArrowLeft } from 'lucide-react'
+import { Crown, LogOut, RefreshCw, Check, Music2, Compass, ListMusic, Smartphone, ArrowLeft, History, UserRound, Settings, Palette, X, ChevronRight } from 'lucide-react'
 import { Link, Navigate, useLocation } from 'react-router-dom'
 import { api } from '../api'
 import { useSession } from '../session'
 import { usePlayer } from '../player'
 import { Mark } from './music'
-import { membershipDate, membershipLabel, musicAccess, placeProfileMenu, premiumMember, type MenuBox } from '../premium'
+import { membershipDate, membershipLabel, musicAccess } from '../premium'
 import type { Subscription, User } from '../types'
 
 export function PremiumBadge({ user: _user, className: _className = '' }: { user?: User | null; className?: string }) {
@@ -111,121 +111,330 @@ export function SubscriptionPage() {
 }
 
 export function AccountPage() {
-  const user = useSession(s => s.user)
+  const user = useSession((state) => state.user)
   const [name, setName] = useState(user?.displayName || '')
   const [email, setEmail] = useState(user?.email || '')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
-  return <main className="h-full overflow-auto px-5 py-10"><div className="mx-auto max-w-lg space-y-5"><Link to="/profile" className="flex items-center gap-2 text-sm text-gold"><ArrowLeft size={16} />Back</Link><h1 className="text-3xl font-semibold">Your account</h1><form className="space-y-4 rounded-3xl bg-card p-5" onSubmit={e => { e.preventDefault(); setBusy(true); setMessage(''); void api<{ user: User }>('/api/account', { method: 'PATCH', body: JSON.stringify({ displayName: name, email }) }).then(r => { useSession.getState().setUser(r.user); setMessage('Account updated.') }).catch(e => setMessage(e instanceof Error ? e.message : 'Could not save your account.')).finally(() => setBusy(false)) }}><label className="block text-sm text-mist">Display name<input required maxLength={40} value={name} onChange={e => setName(e.target.value)} className="mt-2 h-12 w-full rounded-xl border border-white/10 bg-ink px-4 text-paper" /></label><label className="block text-sm text-mist">Email (optional)<input type="email" maxLength={254} value={email} onChange={e => setEmail(e.target.value)} className="mt-2 h-12 w-full rounded-xl border border-white/10 bg-ink px-4 text-paper" /></label><p className="text-xs text-mist">Your email helps the administrator identify your account.</p>{message && <p role="status" className="text-sm text-gold">{message}</p>}<button disabled={busy} className="h-12 w-full rounded-full bg-accent font-semibold text-white disabled:opacity-40">{busy ? 'Saving…' : 'Save account'}</button></form></div></main>
-}
-
-function readSafeInsets() {
-  const probe = document.createElement('div')
-  probe.style.cssText = 'position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)'
-  document.body.appendChild(probe)
-  const style = getComputedStyle(probe)
-  const px = (value: string) => {
-    const parsed = Number.parseFloat(value)
-    return Number.isFinite(parsed) ? parsed : 0
-  }
-  const insets = {
-    top: px(style.paddingTop),
-    right: px(style.paddingRight),
-    bottom: px(style.paddingBottom),
-    left: px(style.paddingLeft),
-  }
-  probe.remove()
-  return insets
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [passwordMessage, setPasswordMessage] = useState('')
+  const [updatingPassword, setUpdatingPassword] = useState(false)
+  return (
+    <div className="account-page mx-auto max-w-lg space-y-5">
+      <Link to="/profile" className="icon-button bg-white/5" aria-label="Back to profile">
+        <ArrowLeft size={20} />
+      </Link>
+      <h1 className="text-[30px] font-bold">Your account</h1>
+      <form
+        className="space-y-4 rounded-[20px] bg-card p-4"
+        onSubmit={(event) => {
+          event.preventDefault()
+          setBusy(true)
+          setMessage('')
+          void api<{ user: User }>('/api/account', {
+            method: 'PATCH',
+            body: JSON.stringify({ displayName: name, email }),
+          })
+            .then((result) => {
+              useSession.getState().setUser(result.user)
+              setMessage('Account updated.')
+            })
+            .catch((reason) =>
+              setMessage(reason instanceof Error ? reason.message : 'Could not save your account.'),
+            )
+            .finally(() => setBusy(false))
+        }}
+      >
+        <label className="block text-sm text-mist">
+          Display name
+          <input
+            required
+            maxLength={40}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            autoComplete="name"
+            className="native-input mt-2"
+          />
+        </label>
+        <label className="block text-sm text-mist">
+          Email (optional)
+          <input
+            type="email"
+            maxLength={254}
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            autoComplete="email"
+            className="native-input mt-2"
+          />
+        </label>
+        <p className="text-[13px] text-mist">
+          Your email helps the administrator identify your account.
+        </p>
+        {message && (
+          <p role="status" className="text-sm text-gold">
+            {message}
+          </p>
+        )}
+        <button disabled={busy} className="primary-button w-full">
+          {busy ? 'Saving…' : 'Save account'}
+        </button>
+      </form>
+      <form
+        className="space-y-4 rounded-[20px] bg-card p-4"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (newPassword !== confirmPassword) {
+            setPasswordMessage('Passwords do not match.')
+            return
+          }
+          setUpdatingPassword(true)
+          setPasswordMessage('')
+          void api('/api/account/password', {
+            method: 'POST',
+            body: JSON.stringify({ currentPassword, newPassword }),
+          })
+            .then(() => {
+              setCurrentPassword('')
+              setNewPassword('')
+              setConfirmPassword('')
+              setPasswordMessage('Password updated.')
+            })
+            .catch((reason) =>
+              setPasswordMessage(
+                reason instanceof Error ? reason.message : 'Could not update your password.',
+              ),
+            )
+            .finally(() => setUpdatingPassword(false))
+        }}
+      >
+        <h2 className="text-lg font-semibold">Change password</h2>
+        <label className="block text-sm text-mist">
+          Current password
+          <input
+            required
+            type="password"
+            autoComplete="current-password"
+            value={currentPassword}
+            onChange={(event) => setCurrentPassword(event.target.value)}
+            className="native-input mt-2"
+          />
+        </label>
+        <label className="block text-sm text-mist">
+          New password
+          <input
+            required
+            type="password"
+            minLength={8}
+            maxLength={200}
+            autoComplete="new-password"
+            value={newPassword}
+            onChange={(event) => setNewPassword(event.target.value)}
+            className="native-input mt-2"
+          />
+        </label>
+        <label className="block text-sm text-mist">
+          Confirm new password
+          <input
+            required
+            type="password"
+            minLength={8}
+            maxLength={200}
+            autoComplete="new-password"
+            value={confirmPassword}
+            onChange={(event) => setConfirmPassword(event.target.value)}
+            className="native-input mt-2"
+          />
+        </label>
+        {passwordMessage && (
+          <p role="status" className="text-sm text-gold">
+            {passwordMessage}
+          </p>
+        )}
+        <button disabled={updatingPassword} className="primary-button w-full">
+          {updatingPassword ? 'Updating…' : 'Update password'}
+        </button>
+      </form>
+    </div>
+  )
 }
 
 export function ProfileMenu() {
-  const user = useSession(s => s.user)
-  const logout = useSession(s => s.logout)
+  const user = useSession((state) => state.user)
+  const logout = useSession((state) => state.logout)
   const location = useLocation()
-  const buttonRef = useRef<HTMLButtonElement>(null)
-  const menuRef = useRef<HTMLDivElement>(null)
+  const drawer = useRef<HTMLDialogElement>(null)
+  const themeDialog = useRef<HTMLDialogElement>(null)
   const [open, setOpen] = useState(false)
-  const [box, setBox] = useState<MenuBox | null>(null)
-  const place = () => {
-    const trigger = buttonRef.current
-    if (!trigger) return
-    const rect = trigger.getBoundingClientRect()
-    const view = window.visualViewport
-    const insets = readSafeInsets()
-    setBox(placeProfileMenu({
-      triggerTop: rect.top,
-      triggerRight: rect.right,
-      triggerBottom: rect.bottom,
-      viewportWidth: view?.width ?? window.innerWidth,
-      viewportHeight: view?.height ?? window.innerHeight,
-      offsetLeft: view?.offsetLeft ?? 0,
-      offsetTop: view?.offsetTop ?? 0,
-      insetTop: insets.top,
-      insetRight: insets.right,
-      insetBottom: insets.bottom,
-      insetLeft: insets.left,
-    }))
-  }
-  useEffect(() => { setOpen(false) }, [location.pathname])
+  const [theme, setTheme] = useState(() =>
+    typeof document === 'undefined'
+      ? 'warm_rose'
+      : document.documentElement.dataset.theme || 'warm_rose',
+  )
+  const [moving, setMoving] = useState(
+    () => typeof document === 'undefined' || document.documentElement.dataset.moving !== 'false',
+  )
   useEffect(() => {
-    if (!open) return
-    place()
-    const onLayout = () => place()
-    const onPointer = (event: PointerEvent) => {
-      const target = event.target
-      if (!(target instanceof Node)) return
-      if (buttonRef.current?.contains(target) || menuRef.current?.contains(target)) return
-      setOpen(false)
+    setOpen(false)
+  }, [location.pathname])
+  useEffect(() => {
+    if (!open) {
+      drawer.current?.close()
+      return
     }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false)
-    }
-    window.addEventListener('resize', onLayout)
-    window.visualViewport?.addEventListener('resize', onLayout)
-    window.visualViewport?.addEventListener('scroll', onLayout)
-    document.addEventListener('pointerdown', onPointer)
-    document.addEventListener('keydown', onKey)
+    drawer.current?.showModal()
+    document.documentElement.classList.add('profile-drawer-open')
     return () => {
-      window.removeEventListener('resize', onLayout)
-      window.visualViewport?.removeEventListener('resize', onLayout)
-      window.visualViewport?.removeEventListener('scroll', onLayout)
-      document.removeEventListener('pointerdown', onPointer)
-      document.removeEventListener('keydown', onKey)
+      document.documentElement.classList.remove('profile-drawer-open')
     }
   }, [open])
-  const initial = (user?.displayName || 'M').slice(0, 1).toUpperCase()
+  function saveTheme(nextTheme: string, nextMoving: boolean) {
+    setTheme(nextTheme)
+    setMoving(nextMoving)
+    document.documentElement.dataset.theme = nextTheme
+    document.documentElement.dataset.moving = String(nextMoving)
+    try {
+      localStorage.setItem(
+        'reso-appearance',
+        JSON.stringify({ theme: nextTheme, moving: nextMoving }),
+      )
+    } catch {}
+  }
+  const initial = (user?.displayName || 'R').slice(0, 1).toUpperCase()
   return (
-    <div className="flex items-center gap-2">
-      <PremiumBadge />
+    <>
       <button
-        ref={buttonRef}
         type="button"
-        className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-full bg-accent font-semibold text-white"
+        className="profile-avatar"
         aria-label="Profile menu"
         aria-expanded={open}
-        aria-haspopup="menu"
-        onClick={() => setOpen((value) => !value)}
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
       >
-        {user?.avatarUrl ? <img src={user.avatarUrl} alt="" className="h-full w-full object-cover" /> : initial}
+        {user?.avatarUrl ? <img src={user.avatarUrl} alt="" /> : initial}
       </button>
-      {open && box && (
-        <div
-          ref={menuRef}
-          role="menu"
-          className="fixed z-[80] overflow-auto rounded-2xl border border-white/10 bg-side p-4 shadow-lift"
-          style={{ top: box.top, left: box.left, width: box.width, maxHeight: box.maxHeight }}
-        >
-          <p className="truncate font-medium">{user?.displayName}</p>
-          <p className="mt-1 truncate text-xs text-mist">@{user?.username}</p>
-          <PremiumBadge className="mt-3" />
-          <nav className="mt-3 border-t border-white/10 pt-2">
-            <Link to="/profile" role="menuitem" className="block rounded-xl px-2 py-3 text-sm hover:bg-white/5" onClick={() => setOpen(false)}>Profile</Link>
-            <Link to="/account" role="menuitem" className="block rounded-xl px-2 py-3 text-sm hover:bg-white/5" onClick={() => setOpen(false)}>Account</Link>
-            <Link to="/settings" role="menuitem" className="block rounded-xl px-2 py-3 text-sm hover:bg-white/5" onClick={() => setOpen(false)}>Settings</Link>
-            <button type="button" role="menuitem" onClick={() => void logout()} className="block w-full rounded-xl px-2 py-3 text-left text-sm text-gold hover:bg-white/5">Log out</button>
+      <dialog
+        ref={drawer}
+        className="profile-drawer"
+        aria-label="Profile menu"
+        onCancel={() => setOpen(false)}
+        onClose={() => setOpen(false)}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) setOpen(false)
+        }}
+      >
+        <div className="drawer-panel">
+          <div className="flex justify-end">
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Close profile menu"
+              onClick={() => setOpen(false)}
+            >
+              <X size={20} />
+            </button>
+          </div>
+          <Link to="/profile" className="drawer-profile" onClick={() => setOpen(false)}>
+            <span className="profile-avatar h-12 w-12 text-xl">
+              {user?.avatarUrl ? <img src={user.avatarUrl} alt="" /> : initial}
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate text-lg font-bold">{user?.displayName}</span>
+              <span className="mt-1 block text-[13px] text-mist">View profile</span>
+            </span>
+          </Link>
+          <nav className="drawer-links">
+            <Link to="/stats">
+              <History size={22} />
+              Recents
+            </Link>
+            <Link to="/account">
+              <UserRound size={22} />
+              Account
+            </Link>
+            <Link to="/settings">
+              <Settings size={22} />
+              Settings and privacy
+            </Link>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false)
+                themeDialog.current?.showModal()
+              }}
+            >
+              <Palette size={22} />
+              Theme
+            </button>
+            {user?.role === 'admin' && (
+              <Link to="/admin">
+                <ChevronRight size={22} />
+                Administration
+              </Link>
+            )}
+            <button
+              type="button"
+              className="drawer-logout"
+              onClick={() => {
+                setOpen(false)
+                void logout()
+              }}
+            >
+              <LogOut size={22} />
+              Log out
+            </button>
           </nav>
         </div>
-      )}
-    </div>
+      </dialog>
+      <dialog
+        ref={themeDialog}
+        className="theme-dialog"
+        aria-labelledby="theme-title"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) themeDialog.current?.close()
+        }}
+      >
+        <div className="native-modal">
+          <h2 id="theme-title" className="text-xl font-bold">
+            Theme
+          </h2>
+          {(
+            [
+              ['warm_rose', 'Warm Black & Rose'],
+              ['black_purple', 'Charcoal & Lavender'],
+              ['ash_plum', 'Ash & Plum'],
+            ] as const
+          ).map(([value, label]) => (
+            <label key={value} className="theme-option">
+              <span className={`theme-swatch ${value}`} />
+              <span className="flex-1">{label}</span>
+              <input
+                type="radio"
+                name="theme"
+                checked={theme === value}
+                onChange={() => saveTheme(value, moving)}
+              />
+            </label>
+          ))}
+          <label className="theme-option border-t border-white/10">
+            <span className="flex-1">Animated background</span>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={moving}
+              onChange={(event) => saveTheme(theme, event.target.checked)}
+            />
+          </label>
+          <button
+            type="button"
+            className="primary-button mt-4 w-full"
+            onClick={() => themeDialog.current?.close()}
+          >
+            Done
+          </button>
+        </div>
+      </dialog>
+    </>
   )
 }

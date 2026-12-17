@@ -4,16 +4,16 @@ export default {
   theme: {
     extend: {
       colors: {
-        ink: '#000000',
-        side: '#0B0810',
-        card: '#120E18',
-        raised: '#1B1524',
-        player: '#140F1A',
-        hero: '#1E1122',
-        accent: '#B31072',
-        gold: '#E85AA8',
-        mist: '#CECECE',
-        lavender: '#3A2842',
+        ink: 'rgb(var(--canvas) / <alpha-value>)',
+        side: 'rgb(var(--chrome) / <alpha-value>)',
+        card: 'rgb(var(--surface) / <alpha-value>)',
+        raised: 'rgb(var(--raised) / <alpha-value>)',
+        player: 'rgb(var(--player) / <alpha-value>)',
+        hero: 'rgb(var(--raised) / <alpha-value>)',
+        accent: 'rgb(var(--accent-rgb) / <alpha-value>)',
+        gold: 'rgb(var(--highlight-rgb) / <alpha-value>)',
+        mist: 'rgb(var(--muted-rgb) / <alpha-value>)',
+        lavender: 'rgb(var(--secondary-text) / <alpha-value>)',
         paper: '#FFFFFF',
       },
       fontFamily: {
