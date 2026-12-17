@@ -203,7 +203,7 @@ export function Shell() {
   return (
     <div ref={frame} className="app-shell flex min-h-0 w-full max-w-full flex-col overflow-hidden" style={{ position: 'fixed', inset: 0 }}>
       <div className="flex min-h-0 flex-1">
-        <aside className="desktop-sidebar hidden w-44 shrink-0 flex-col lg:flex">
+        <aside className="desktop-sidebar hidden w-[184px] shrink-0 flex-col lg:flex">
           <Link to="/" className="sidebar-brand flex items-center gap-2 px-4 py-2 text-lg font-semibold tracking-tight">
             <Mark className="h-7 w-7 shrink-0" />
             Reso
@@ -242,8 +242,9 @@ export function Shell() {
                 <span className="truncate">{playlist.name}</span>
               </NavLink>
             ))}
-            <button type="button" className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-sm text-mist hover:text-paper" onClick={() => setCreating(true)}>
-              <Plus size={16} /> Create playlist
+            <button type="button" className="sidebar-link w-full whitespace-nowrap text-left" onClick={() => setCreating(true)}>
+              <Plus size={16} className="shrink-0" />
+              <span>Create playlist</span>
             </button>
             {recent.length > 0 && <div className="sidebar-label sidebar-label-inset">Recent plays</div>}
             {recent.map((event) => (
@@ -366,7 +367,7 @@ function BottomNav() {
           end={link.end}
           className={({ isActive }) => `relative flex min-h-11 flex-col items-center justify-center gap-1 text-[10px] ${isActive ? 'text-accent' : 'text-mist/70'}`}
         >
-          <link.icon size={17} />
+          <link.icon size={18} />
           {link.label}
 
         </NavLink>

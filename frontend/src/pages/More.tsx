@@ -376,7 +376,7 @@ export function NowPlaying() {
       </motion.div>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="truncate text-xl font-semibold">{track?.title || pending?.title}</h1>
+          <h1 className="truncate text-[21px] font-semibold">{track?.title || pending?.title}</h1>
           <p className="truncate text-sm text-mist">{track?.artist}</p>
         </div>
         {track?.id && (
@@ -416,7 +416,7 @@ export function NowPlaying() {
       <div className="mt-3 flex items-center justify-center gap-1.5 sm:gap-2">
         <Round label="Shuffle" onClick={() => usePlayer.getState().toggleShuffle()}><Shuffle className={shuffle ? 'text-gold' : ''} /></Round>
         <Round label="Previous" onClick={() => usePlayer.getState().previous()}><SkipBack /></Round>
-        <button type="button" className="play-primary grid h-12 w-12 place-items-center rounded-full" aria-label={playing ? 'Pause' : 'Play'} onClick={() => usePlayer.getState().toggle()}>
+        <button type="button" className="play-primary grid h-[50px] w-[50px] place-items-center rounded-full" aria-label={playing ? 'Pause' : 'Play'} onClick={() => usePlayer.getState().toggle()}>
           {playing && !waiting ? <Pause size={22} /> : <Play size={22} className="translate-x-0.5" />}
         </button>
         <Round label="Next" onClick={() => usePlayer.getState().next()}><SkipForward /></Round>

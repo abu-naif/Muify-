@@ -61,13 +61,13 @@ export function PlayerBar() {
   const here = useLocation()
   if (!track && !pending) return null
   return (
-    <footer className="playback-dock hidden min-h-[64px] shrink-0 items-center gap-3 border-t border-white/10 px-3 py-1 lg:flex">
+    <footer className="playback-dock hidden min-h-[68px] shrink-0 items-center gap-3 border-t border-white/10 px-3 py-1 lg:flex">
       <ArtworkWash src={track?.artworkUrl} />
       <Link to="/now" state={{ background: here }} className="flex min-w-0 w-52 items-center gap-2">
-        <Artwork src={track?.artworkUrl} title={track?.title || pending?.title || 'Reso'} className="h-9 w-9" />
+        <Artwork src={track?.artworkUrl} title={track?.title || pending?.title || 'Reso'} className="h-[38px] w-[38px]" />
         <span className="min-w-0">
-          <span className="block truncate text-sm font-medium">{track?.title || pending?.title}</span>
-          <span className="block truncate text-xs text-mist">{track?.artist || pending?.status}</span>
+          <span className="block truncate text-[15px] font-medium">{track?.title || pending?.title}</span>
+          <span className="block truncate text-[13px] text-mist">{track?.artist || pending?.status}</span>
           {upNext && <span className="block truncate text-xs text-lavender">Up next · {upNext.title}</span>}
         </span>
       </Link>
@@ -77,7 +77,7 @@ export function PlayerBar() {
             <Shuffle size={18} className={shuffle ? 'text-gold' : ''} />
           </IconButton>
           <IconButton label="Previous" onClick={() => usePlayer.getState().previous()}><SkipBack size={20} /></IconButton>
-          <button type="button" className="play-primary grid h-9 w-9 place-items-center rounded-full" aria-label={playing ? 'Pause' : 'Play'} onClick={() => usePlayer.getState().toggle()}>
+          <button type="button" className="play-primary grid h-[38px] w-[38px] place-items-center rounded-full" aria-label={playing ? 'Pause' : 'Play'} onClick={() => usePlayer.getState().toggle()}>
             {playing && !waiting ? <Pause size={22} /> : <Play size={22} className="translate-x-px" />}
           </button>
           <IconButton label="Next" onClick={() => usePlayer.getState().next()}><SkipForward size={20} /></IconButton>
@@ -134,10 +134,10 @@ export function MiniPlayer({ count = 0, docked = false }: { count?: number; dock
         >
           <Artwork src={track?.artworkUrl} title={track?.title || 'Reso'} className="mini-art" />
           <span className="min-w-0">
-            <span className="block truncate text-sm font-medium">
+            <span className="block truncate text-[15px] font-medium">
               {track?.title || pending?.title}
             </span>
-            <span className="block truncate text-xs text-paper/90">
+            <span className="block truncate text-[13px] text-paper/90">
               {note ||
                 error ||
                 (pending
@@ -191,9 +191,9 @@ export function MiniPlayer({ count = 0, docked = false }: { count?: number; dock
           onClick={() => usePlayer.getState().toggle()}
         >
           {playing ? (
-            <Pause size={20} fill="currentColor" />
+            <Pause size={21} fill="currentColor" />
           ) : (
-            <Play size={20} fill="currentColor" />
+            <Play size={21} fill="currentColor" />
           )}
         </button>
       </div>

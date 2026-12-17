@@ -105,7 +105,7 @@ export function TrackRow({
         onClick={() => void playTracks(queue, index)}
       >
         <span className="relative shrink-0">
-          <Artwork src={track.artworkUrl} title={track.title} className="h-8 w-8" />
+          <Artwork src={track.artworkUrl} title={track.title} className="h-[34px] w-[34px]" />
           <span className="absolute inset-0 grid place-items-center rounded-2xl bg-black/35 opacity-0 transition group-hover:opacity-100">
             {active && playing ? (
               <Pause size={16} />
@@ -116,11 +116,11 @@ export function TrackRow({
         </span>
         <span className="min-w-0 flex-1">
           <span
-            className={`block truncate text-sm font-medium ${active ? 'text-gold' : 'text-paper'}`}
+            className={`block truncate text-[15px] font-medium ${active ? 'text-gold' : 'text-paper'}`}
           >
             {track.title}
           </span>
-          <span className="block truncate text-xs text-mist">
+          <span className="block truncate text-[13px] text-mist">
             {track.artist}
             {showAlbum && track.album ? ` · ${track.album}` : ''}
           </span>
@@ -132,7 +132,7 @@ export function TrackRow({
             {pending.status} {pending.progress}%
           </span>
         ) : (
-          <span className={`${showTime ? '' : 'hidden sm:inline'} text-xs tabular-nums text-mist`}>
+          <span className={`${showTime ? '' : 'hidden sm:inline'} text-[13px] tabular-nums text-mist`}>
             {track.duration ? formatTime(track.duration) : ''}
           </span>
         )}
