@@ -61,6 +61,7 @@ def overview(db=Depends(get_db)):
     stats = {'songs':count(Track), 'artists':db.scalar(select(func.count(func.distinct(Track.artist))).where(Track.artist!='')) or 0,
              'albums':db.scalar(select(func.count(func.distinct(Track.album))).where(Track.album!='')) or 0,
              'playlists':count(Playlist), 'users':count(User),
+             'pendingUsers':count(User,User.account_status=='pending'),
              'dailyActiveUsers':db.scalar(select(func.count(func.distinct(History.user_id))).where(History.played_at>=today.timestamp())) or 0,
              'activeListeners':db.scalar(select(func.count(func.distinct(StreamLease.user_id))).where(StreamLease.touched_at>now-value(db,'stream_timeout'))) or 0,
              'streamSessions':count(StreamLease,StreamLease.touched_at>now-value(db,'stream_timeout')),
@@ -228,13 +229,18 @@ def job_action(job_id: str, action: str, user=Depends(require_admin), db=Depends
     return {'ok':True}
 
 @router.get('/users')
-def users(q: str=Query('',max_length=100), offset: int=Query(0,ge=0), limit: int=Query(50,ge=1,le=200), db=Depends(get_db)):
+def users(q: str=Query('',max_length=100), status: str=Query('',max_length=24), offset: int=Query(0,ge=0), limit: int=Query(50,ge=1,le=200), db=Depends(get_db)):
     """Handle the `users` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
-    query = select(User).where(or_(User.username.ilike('%'+q+'%'),User.display_name.ilike('%'+q+'%'))).order_by(User.created_at.desc())
-    result = page(db,User,query,offset,limit)
+    query = select(User).where(or_(User.username.ilike('%'+q+'%'),User.display_name.ilike('%'+q+'%'),User.email.ilike('%'+q+'%')))
+    if status:
+        if status not in ('active','pending','rejected','disabled','suspended','banned'):
+            raise HTTPException(400,'Unknown account status filter.')
+        query = query.where(User.account_status == status)
+    result = page(db,User,query.order_by(User.created_at.desc()),offset,limit)
     for row in result['items']:
         row['two_factor_enabled'] = bool(row.get('totp_secret'))
         for key in ('password_hash','totp_secret','totp_pending','totp_pending_at','totp_last_step'): row.pop(key,None)
+    result['pendingCount'] = db.scalar(select(func.count()).select_from(User).where(User.account_status=='pending')) or 0
     return result
 
 @router.post('/users')
@@ -262,10 +268,11 @@ def edit_user(user_id: str,payload: dict,user=Depends(require_admin),db=Depends(
     if not row: raise HTTPException(404,'Account not found.')
     if set(payload)-{'role','account_status','suspended_until','quotas'}: raise HTTPException(400,'Unknown account field.')
     if 'role' in payload and payload['role'] not in ('user','admin'): raise HTTPException(400,'Unknown role.')
-    if 'account_status' in payload and payload['account_status'] not in ('active','disabled','suspended','banned'): raise HTTPException(400,'Unknown account status.')
+    if 'account_status' in payload and payload['account_status'] not in ('active','pending','rejected','disabled','suspended','banned'): raise HTTPException(400,'Unknown account status.')
     if row.role in ('admin','superadmin') and (payload.get('role',row.role) not in ('admin','superadmin') or payload.get('account_status',row.account_status)!='active'):
         others=db.scalar(select(func.count()).select_from(User).where(User.role.in_(('admin','superadmin')),User.account_status=='active',User.id!=row.id))
         if not others: raise HTTPException(409,'Cannot disable or demote the last active administrator.')
+    previous_status = row.account_status
     if 'suspended_until' in payload:
         v=payload['suspended_until']
         if type(v) not in (int,float) or not 0<=v<=time.time()+10*365*86400: raise HTTPException(400,'Invalid suspension expiry.')
@@ -277,12 +284,45 @@ def edit_user(user_id: str,payload: dict,user=Depends(require_admin),db=Depends(
         row.quotas=json.dumps(quotas)
     for key in ('role','account_status'):
         if key in payload: setattr(row,key,payload[key])
-    if 'role' in payload or 'account_status' in payload:
+    approving_pending = (
+        previous_status in ('pending', 'rejected')
+        and payload.get('account_status') == 'active'
+        and 'role' not in payload
+    )
+    if payload.get('account_status') in ('active', 'rejected'):
+        db.query(Alert).filter(Alert.key=='user.approval.'+row.id).update({'state':'resolved'}, synchronize_session=False)
+    if ('role' in payload or 'account_status' in payload) and not approving_pending:
         row.audio_revoked_at = time.time()
         db.query(SessionRow).filter(SessionRow.user_id==row.id).delete()
         db.query(StreamLease).filter(StreamLease.user_id==row.id).delete()
     audit(db,user.username,'user.update',user_id,','.join(payload))
     return {'ok':True}
+
+@router.post('/users/{user_id}/approve')
+def approve_user(user_id: str, user=Depends(require_admin), db=Depends(get_db)):
+    """Approve a pending or rejected user account so they can access Reso immediately."""
+    superadmin(user); lock(db)
+    row = db.get(User, user_id)
+    if not row: raise HTTPException(404, 'Account not found.')
+    row.account_status = 'active'
+    db.query(Alert).filter(Alert.key == 'user.approval.' + row.id).update({'state': 'resolved'}, synchronize_session=False)
+    audit(db, user.username, 'user.approve', row.id, row.username)
+    return {'ok': True, 'account_status': row.account_status}
+
+@router.post('/users/{user_id}/reject')
+def reject_user(user_id: str, user=Depends(require_admin), db=Depends(get_db)):
+    """Reject a pending user registration and keep music access blocked."""
+    superadmin(user); lock(db)
+    row = db.get(User, user_id)
+    if not row: raise HTTPException(404, 'Account not found.')
+    if row.role in ('admin', 'superadmin'):
+        raise HTTPException(409, 'Administrator accounts cannot be rejected.')
+    row.account_status = 'rejected'
+    row.audio_revoked_at = time.time()
+    db.query(StreamLease).filter(StreamLease.user_id == row.id).delete()
+    db.query(Alert).filter(Alert.key == 'user.approval.' + row.id).update({'state': 'resolved'}, synchronize_session=False)
+    audit(db, user.username, 'user.reject', row.id, row.username)
+    return {'ok': True, 'account_status': row.account_status}
 
 @router.delete('/users/{user_id}')
 def delete_user(user_id: str,confirm: str='',user=Depends(require_admin),db=Depends(get_db)):

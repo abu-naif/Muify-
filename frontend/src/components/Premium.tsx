@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Crown, LogOut, RefreshCw, Check, Music2, Compass, ListMusic, Smartphone, ArrowLeft, History, UserRound, Settings, Palette, X, ChevronRight } from 'lucide-react'
 import { Link, Navigate, useLocation } from 'react-router-dom'
 import { api } from '../api'
@@ -264,9 +265,11 @@ export function ProfileMenu() {
   const user = useSession((state) => state.user)
   const logout = useSession((state) => state.logout)
   const location = useLocation()
-  const drawer = useRef<HTMLDialogElement>(null)
+  const closeButton = useRef<HTMLButtonElement>(null)
   const themeDialog = useRef<HTMLDialogElement>(null)
   const [open, setOpen] = useState(false)
+  const [mounted, setMounted] = useState(false)
+  const [visible, setVisible] = useState(false)
   const [theme, setTheme] = useState(() =>
     typeof document === 'undefined'
       ? 'warm_rose'
@@ -279,15 +282,31 @@ export function ProfileMenu() {
     setOpen(false)
   }, [location.pathname])
   useEffect(() => {
-    if (!open) {
-      drawer.current?.close()
-      return
+    if (open) {
+      setMounted(true)
+      let frame2 = 0
+      const frame1 = window.requestAnimationFrame(() => {
+        frame2 = window.requestAnimationFrame(() => {
+          setVisible(true)
+          closeButton.current?.focus({ preventScroll: true })
+        })
+      })
+      return () => {
+        window.cancelAnimationFrame(frame1)
+        window.cancelAnimationFrame(frame2)
+      }
     }
-    drawer.current?.showModal()
-    document.documentElement.classList.add('profile-drawer-open')
-    return () => {
-      document.documentElement.classList.remove('profile-drawer-open')
+    setVisible(false)
+    const timer = window.setTimeout(() => setMounted(false), 360)
+    return () => window.clearTimeout(timer)
+  }, [open])
+  useEffect(() => {
+    if (!open) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false)
     }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
   }, [open])
   function saveTheme(nextTheme: string, nextMoving: boolean) {
     setTheme(nextTheme)
@@ -302,6 +321,81 @@ export function ProfileMenu() {
     } catch {}
   }
   const initial = (user?.displayName || 'R').slice(0, 1).toUpperCase()
+  const drawerNode = mounted ? (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Profile menu"
+      className={`profile-drawer ${visible ? 'is-open' : ''}`}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) setOpen(false)
+      }}
+    >
+      <div className="drawer-panel">
+        <div className="flex justify-end">
+          <button
+            ref={closeButton}
+            type="button"
+            className="icon-button"
+            aria-label="Close profile menu"
+            onClick={() => setOpen(false)}
+          >
+            <X size={20} />
+          </button>
+        </div>
+        <Link to="/profile" className="drawer-profile" onClick={() => setOpen(false)}>
+          <span className="profile-avatar h-12 w-12 text-xl">
+            {user?.avatarUrl ? <img src={user.avatarUrl} alt="" /> : initial}
+          </span>
+          <span className="min-w-0">
+            <span className="block truncate text-lg font-bold">{user?.displayName}</span>
+            <span className="mt-1 block text-[13px] text-mist">View profile</span>
+          </span>
+        </Link>
+        <nav className="drawer-links">
+          <Link to="/stats">
+            <History size={22} />
+            Recents
+          </Link>
+          <Link to="/account">
+            <UserRound size={22} />
+            Account
+          </Link>
+          <Link to="/settings">
+            <Settings size={22} />
+            Settings and privacy
+          </Link>
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false)
+              themeDialog.current?.showModal()
+            }}
+          >
+            <Palette size={22} />
+            Theme
+          </button>
+          {user?.role === 'admin' && (
+            <Link to="/admin">
+              <ChevronRight size={22} />
+              Administration
+            </Link>
+          )}
+          <button
+            type="button"
+            className="drawer-logout"
+            onClick={() => {
+              setOpen(false)
+              void logout()
+            }}
+          >
+            <LogOut size={22} />
+            Log out
+          </button>
+        </nav>
+      </div>
+    </div>
+  ) : null
   return (
     <>
       <button
@@ -314,79 +408,7 @@ export function ProfileMenu() {
       >
         {user?.avatarUrl ? <img src={user.avatarUrl} alt="" /> : initial}
       </button>
-      <dialog
-        ref={drawer}
-        className="profile-drawer"
-        aria-label="Profile menu"
-        onCancel={() => setOpen(false)}
-        onClose={() => setOpen(false)}
-        onClick={(event) => {
-          if (event.target === event.currentTarget) setOpen(false)
-        }}
-      >
-        <div className="drawer-panel">
-          <div className="flex justify-end">
-            <button
-              type="button"
-              className="icon-button"
-              aria-label="Close profile menu"
-              onClick={() => setOpen(false)}
-            >
-              <X size={20} />
-            </button>
-          </div>
-          <Link to="/profile" className="drawer-profile" onClick={() => setOpen(false)}>
-            <span className="profile-avatar h-12 w-12 text-xl">
-              {user?.avatarUrl ? <img src={user.avatarUrl} alt="" /> : initial}
-            </span>
-            <span className="min-w-0">
-              <span className="block truncate text-lg font-bold">{user?.displayName}</span>
-              <span className="mt-1 block text-[13px] text-mist">View profile</span>
-            </span>
-          </Link>
-          <nav className="drawer-links">
-            <Link to="/stats">
-              <History size={22} />
-              Recents
-            </Link>
-            <Link to="/account">
-              <UserRound size={22} />
-              Account
-            </Link>
-            <Link to="/settings">
-              <Settings size={22} />
-              Settings and privacy
-            </Link>
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(false)
-                themeDialog.current?.showModal()
-              }}
-            >
-              <Palette size={22} />
-              Theme
-            </button>
-            {user?.role === 'admin' && (
-              <Link to="/admin">
-                <ChevronRight size={22} />
-                Administration
-              </Link>
-            )}
-            <button
-              type="button"
-              className="drawer-logout"
-              onClick={() => {
-                setOpen(false)
-                void logout()
-              }}
-            >
-              <LogOut size={22} />
-              Log out
-            </button>
-          </nav>
-        </div>
-      </dialog>
+      {drawerNode && typeof document !== 'undefined' ? createPortal(drawerNode, document.body) : drawerNode}
       <dialog
         ref={themeDialog}
         className="theme-dialog"

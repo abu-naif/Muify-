@@ -7,14 +7,18 @@ from .admin_models import RateBucket
 from .admin_settings import audit
 
 def allowed_account(user):
-    """Implement `allowed account` for administrator authentication and authorization. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    """Return True when the account is active and allowed to access protected resources."""
     return user.account_status == 'active' or (user.account_status == 'suspended' and 0 < user.suspended_until <= time.time())
+
+def session_allowed(user):
+    """Return True when the account may authenticate and read its own status (including pending/rejected accounts)."""
+    return allowed_account(user) or user.account_status in ('pending', 'rejected')
 
 def require_admin(request: Request, db=Depends(get_db)):
     """Implement `require admin` for administrator authentication and authorization. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
     from .routes import require_user
     user = require_user(request, db)
-    if user.role not in ('admin', 'superadmin'):
+    if user.role not in ('admin', 'superadmin') or not allowed_account(user):
         raise HTTPException(403, 'Administrator access required.')
     return user
 

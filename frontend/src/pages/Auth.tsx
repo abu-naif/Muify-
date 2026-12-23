@@ -8,12 +8,14 @@ import type { Settings, User } from '../types'
 type AuthConfig = {
   registrationEnabled: boolean
   invitationRequired: boolean
+  approvalRequired?: boolean
   firstUser: boolean
 }
 
 const DEFAULT_AUTH_CONFIG: AuthConfig = {
   registrationEnabled: true,
   invitationRequired: false,
+  approvalRequired: true,
   firstUser: false,
 }
 
@@ -161,7 +163,9 @@ export function Auth({ mode }: { mode: 'login' | 'signup' }) {
             ? 'Sign in to your music on this server.'
             : config.firstUser
               ? 'The first account created on this server becomes the administrator.'
-              : 'A private shelf on this Reso server.'}
+              : config.approvalRequired
+                ? 'New accounts require administrator approval before listening.'
+                : 'A private shelf on this Reso server.'}
         </p>
         <div className="mt-6 space-y-3">
           {mode === 'signup' && (

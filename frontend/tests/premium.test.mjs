@@ -11,7 +11,7 @@ const helperPath = fileURLToPath(new URL('../src/premium.ts', import.meta.url))
 const bundle = await rolldown({
   input: { components: componentPath, helpers: helperPath },
   // Keep a single React instance shared with the test renderer.
-  external: ['react', 'react/jsx-runtime', 'react-router-dom'],
+  external: ['react', 'react-dom', 'react/jsx-runtime', 'react-router-dom'],
   plugins: [{ name: 'subscription-test-boundaries', resolveId(source, importer) {
     if (importer === componentPath && ['../api', '../session', '../player', './music'].includes(source)) return '\0test:' + source
   }, load(id) {
@@ -35,14 +35,14 @@ try {
   helpers = await import(`${dir}/${entry('helpers')}`)
 } finally { await rm(dir, { recursive: true, force: true }) }
 const now = Date.now() / 1000
-const subscriber = status => ({ id: 'user', username: 'listener', displayName: 'Listener', role: 'user', subscription: { status, access: status === 'active', premium: status === 'active', activation_method: 'admin_granted', starts_at: now - 100, expires_at: null, requested_at: now - 50, request_message: '', rejection_reason: '', retry_at: null, can_request: status !== 'pending' } })
+const subscriber = status => ({ id: 'user', username: 'listener', displayName: 'Listener', role: 'user', accountStatus: status === 'active' ? 'active' : status === 'pending' ? 'pending' : status === 'rejected' ? 'rejected' : 'active', approved: status === 'active', subscription: { status, access: status === 'active', premium: status === 'active', activation_method: 'admin_granted', starts_at: now - 100, expires_at: null, requested_at: now - 50, request_message: '', rejection_reason: '', retry_at: null, can_request: status !== 'pending' } })
 
-test('every signed-in user has music access without premium gating', () => {
+test('approved users and admins have music access while pending and rejected accounts are gated', () => {
   assert.equal(helpers.musicAccess(null), false)
-  for (const status of ['inactive', 'pending', 'rejected', 'revoked', 'expired', 'active']) {
-    assert.equal(helpers.musicAccess(subscriber(status)), true)
-  }
-  assert.equal(helpers.musicAccess({ ...subscriber('inactive'), role: 'admin' }), true)
+  assert.equal(helpers.musicAccess(subscriber('active')), true)
+  assert.equal(helpers.musicAccess(subscriber('pending')), false)
+  assert.equal(helpers.musicAccess(subscriber('rejected')), false)
+  assert.equal(helpers.musicAccess({ id: 'admin', username: 'owner', displayName: 'Owner', role: 'admin', accountStatus: 'active', approved: true }), true)
 })
 test('premium badge is hidden for all users', () => {
   for (const status of ['active', 'inactive', 'pending', 'rejected', 'revoked', 'expired']) {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, noteServerAvailable, noteServerUnavailable } from '../api'
+import { musicAccess } from '../premium'
 import { useSession } from '../session'
 import { shouldAskForUpdateNotices } from '../notifyChoice'
 import { pageRevision, reloadApp } from '../version'
@@ -105,7 +106,10 @@ export function UpdateBar() {
   }, [])
 
   useEffect(() => {
-    if (!user || !('Notification' in window)) return
+    if (!user || !musicAccess(user) || !('Notification' in window)) {
+      setAsk(false)
+      return
+    }
     const choice = localStorage.getItem(NOTICE)
     if (Notification.permission === 'granted') {
       localStorage.setItem(NOTICE, 'granted')
@@ -125,19 +129,19 @@ export function UpdateBar() {
 
   if (ready) {
     return (
-      <div className="fixed inset-x-3 top-[max(0.75rem,env(safe-area-inset-top))] z-50 flex items-center gap-3 rounded-2xl border border-white/10 bg-side px-4 py-3 shadow-lift">
+      <div className="update-banner fixed inset-x-3 top-[max(0.75rem,env(safe-area-inset-top))] z-50 mx-auto flex max-w-md items-center gap-3 rounded-2xl border border-white/10 bg-side px-4 py-3 shadow-lift">
         <p className="min-w-0 flex-1 text-sm">A new Reso version is ready.</p>
-        <button type="button" className="h-11 shrink-0 rounded-full bg-accent px-4 text-sm font-semibold text-white" onClick={reloadApp}>Update</button>
+        <button type="button" className="h-10 shrink-0 rounded-full bg-accent px-4 text-sm font-semibold text-white" onClick={reloadApp}>Update</button>
       </div>
     )
   }
   if (!ask) return null
   return (
-    <div className="fixed inset-x-3 bottom-[calc(8rem+env(safe-area-inset-bottom))] z-50 rounded-2xl border border-white/10 bg-side px-4 py-3 shadow-lift sm:left-auto sm:w-96">
+    <div className="update-banner fixed inset-x-3 top-[max(0.75rem,env(safe-area-inset-top))] z-50 mx-auto max-w-md rounded-2xl border border-white/10 bg-side px-4 py-3 shadow-lift sm:left-auto sm:right-4 sm:mx-0 sm:w-96">
       <p className="text-sm">Get a notification on this device when Reso updates.</p>
       <div className="mt-3 grid grid-cols-2 gap-2">
-        <button type="button" className="h-11 rounded-2xl bg-white/5 text-sm" onClick={() => { localStorage.setItem(NOTICE, 'later'); setAsk(false) }}>Not now</button>
-        <button type="button" className="h-11 rounded-2xl bg-accent text-sm font-semibold text-white" onClick={() => void allow()}>Allow</button>
+        <button type="button" className="h-10 rounded-2xl bg-white/5 text-sm" onClick={() => { localStorage.setItem(NOTICE, 'later'); setAsk(false) }}>Not now</button>
+        <button type="button" className="h-10 rounded-2xl bg-accent text-sm font-semibold text-white" onClick={() => void allow()}>Allow</button>
       </div>
     </div>
   )

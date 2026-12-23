@@ -11,7 +11,7 @@ const searchPath = fileURLToPath(new URL('../src/pages/Search.tsx', import.meta.
 const musicPath = fileURLToPath(new URL('../src/components/music.tsx', import.meta.url))
 const bundle = await rolldown({
   input: { shell: shellPath, search: searchPath, music: musicPath },
-  external: ['react', 'react/jsx-runtime', 'react-router-dom'],
+  external: ['react', 'react-dom', 'react/jsx-runtime', 'react-router-dom'],
   plugins: [{
     name: 'shell-test-boundaries',
     resolveId(source, importer) {

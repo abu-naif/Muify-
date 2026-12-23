@@ -119,8 +119,8 @@ def load_user(request: Request, db: Session) -> User | None:
         .join(SessionRow, SessionRow.user_id == User.id)
         .where(SessionRow.token.in_((token, digest)))
     ).scalar_one_or_none()
-    from .admin_auth import allowed_account
-    if user is None or not allowed_account(user):
+    from .admin_auth import session_allowed
+    if user is None or not session_allowed(user):
         return None
     row = db.get(SessionRow, digest) or db.get(SessionRow, token)
     if row is not None and row.expires_at < time.time() + 365 * 24 * 60 * 60:
@@ -181,10 +181,21 @@ def refresh_session_cookie(request: Request, response) -> None:
 
 def _user_payload(user: User, db: Session) -> dict:
     """Provide the internal `user payload` helper. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    from .admin_auth import allowed_account
     from .subscriptions import public_payload
     role = 'admin' if user.role in ('admin', 'superadmin') else user.role
-    return {'id': user.id, 'username': user.username, 'displayName': user.display_name, 'role': role, 'email': user.email, 'avatarUrl': user.avatar_url,
-            'subscription': public_payload(db,user)}
+    return {
+        'id': user.id,
+        'username': user.username,
+        'displayName': user.display_name,
+        'role': role,
+        'accountStatus': user.account_status,
+        'approved': allowed_account(user),
+        'createdAt': user.created_at,
+        'email': user.email,
+        'avatarUrl': user.avatar_url,
+        'subscription': public_payload(db, user),
+    }
 
 
 def _check_id(value: str) -> str:
@@ -305,12 +316,13 @@ def push_subscribe(payload: dict, user: User = Depends(require_user), db: Sessio
 
 @router.get('/auth/config')
 def auth_config(db: Session = Depends(get_db)):
-    """Return public sign-up and invitation settings for login/signup screens."""
+    """Return public sign-up, approval, and invitation settings for login/signup screens."""
     from .admin_settings import value
     first_user = (db.scalar(select(func.count()).select_from(User)) or 0) == 0
     return {
         'registrationEnabled': True if first_user else bool(value(db, 'registration_enabled')),
         'invitationRequired': False if first_user else bool(value(db, 'invitation_only')),
+        'approvalRequired': False if first_user else bool(value(db, 'require_admin_approval')),
         'firstUser': first_user,
     }
 
@@ -319,6 +331,8 @@ def auth_config(db: Session = Depends(get_db)):
 def signup(payload: dict, request: Request, db: Session = Depends(get_db)):
     """Handle the `signup` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
     from .admin_limits import registration
+    from .admin_models import Alert
+    from .admin_settings import value
     is_first_user = registration(db, str(payload.get('invitation') or ''))
     username = normalize_username(str(payload.get('username') or ''))
     password = str(payload.get('password') or '')
@@ -331,6 +345,8 @@ def signup(payload: dict, request: Request, db: Session = Depends(get_db)):
         raise http_error(400, 'Name is too long.')
     from .subscription_api import account_fields
     extra = account_fields({k:payload[k] for k in ('email','avatarUrl') if k in payload})
+    needs_approval = (not is_first_user) and bool(value(db, 'require_admin_approval'))
+    now = time.time()
     user = User(
         **extra,
         id=uuid.uuid4().hex,
@@ -338,13 +354,24 @@ def signup(payload: dict, request: Request, db: Session = Depends(get_db)):
         display_name=display or username,
         password_hash=hash_password(password),
         role='admin' if is_first_user else 'user',
-        created_at=time.time(),
+        account_status='pending' if needs_approval else 'active',
+        created_at=now,
     )
     db.add(user)
     try:
         db.flush()
     except IntegrityError as error:
         raise http_error(409, 'That username is already taken.') from error
+    if needs_approval:
+        db.add(Alert(
+            id=uuid.uuid4().hex,
+            key='user.approval.' + user.id,
+            user_id=user.id,
+            timestamp=now,
+            level='info',
+            message=f'New account awaiting approval: @{user.username}',
+            state='unread',
+        ))
     ensure_settings(db, user.id)
     from .subscriptions import ensure
     ensure(db,user.id)
@@ -356,7 +383,7 @@ def signup(payload: dict, request: Request, db: Session = Depends(get_db)):
 @router.post('/login')
 def login(payload: dict, request: Request, db: Session = Depends(get_db)):
     """Handle the `login` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
-    from .admin_auth import take_rate, client_key, login_event, allowed_account
+    from .admin_auth import take_rate, client_key, login_event, session_allowed
     from .admin_settings import value
     if not take_rate('login:'+client_key(request), value(db, 'login_attempts'), 900):
         raise http_error(429, 'Too many login attempts. Try again in 15 minutes.')
@@ -366,7 +393,7 @@ def login(payload: dict, request: Request, db: Session = Depends(get_db)):
         raise http_error(400, 'Enter your username and password.')
     user = db.scalar(select(User).where(User.username == username))
     stored = user.password_hash if user else hash_password('placeholder-pass')
-    if user is None or not verify_password(password, stored) or not allowed_account(user):
+    if user is None or not verify_password(password, stored) or not session_allowed(user):
         login_event(username, False)
         raise http_error(401, 'Username or password is incorrect.')
     if user.totp_secret:

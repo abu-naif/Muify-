@@ -84,6 +84,9 @@ export type User = {
   subscription?: Subscription
 
   role?: 'user' | 'admin'
+  accountStatus?: 'active' | 'pending' | 'rejected' | 'disabled' | 'suspended' | 'banned'
+  approved?: boolean
+  createdAt?: number
   id: string
   username: string
   displayName: string

@@ -238,16 +238,21 @@ def enrich_notification(db,item):
     user=db.get(User,item.get('user_id')) if item.get('user_id') else None
     req=db.get(SubscriptionRequest,item.get('request_id')) if item.get('request_id') else None
     item['request_actionable']=bool(req and req.status=='pending' and user and user.role=='user')
+    item['approval_actionable']=bool(str(item.get('key') or '').startswith('user.approval.') and user and user.account_status=='pending')
     if user:
         item['username']=user.username; item['email']=user.email; item['avatar_url']=user.avatar_url
+        item['account_status']=user.account_status
     if req: item['request_submitted_at']=req.submitted_at
     return item
 
 @admin_router.get('/notifications/summary')
 def summary(db=Depends(get_db)):
     """Handle the `summary` endpoint. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    pending_users = db.scalar(select(func.count()).select_from(User).where(User.account_status=='pending')) or 0
+    pending_requests = db.scalar(select(func.count()).select_from(SubscriptionRequest).join(User,User.id==SubscriptionRequest.user_id).where(SubscriptionRequest.status=='pending',User.role=='user')) or 0
     return {'unread':db.scalar(select(func.count()).select_from(Alert).where(Alert.state=='unread')) or 0,
-            'pending_requests':db.scalar(select(func.count()).select_from(SubscriptionRequest).join(User,User.id==SubscriptionRequest.user_id).where(SubscriptionRequest.status=='pending',User.role=='user')) or 0}
+            'pending_users':pending_users,
+            'pending_requests':pending_requests}
 
 @admin_router.patch('/notifications/{notification_id}/read')
 def read_admin_notice(notification_id:str,db=Depends(get_db)):

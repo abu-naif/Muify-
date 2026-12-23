@@ -1,7 +1,12 @@
 import type { User, Subscription } from './types'
-// musicAccess: all signed-in users have full music access.
+// musicAccess: signed-in users must be approved (active) before accessing music.
 export function musicAccess(user: User | null, _at = Date.now() / 1000): boolean {
-  return Boolean(user)
+  if (!user) return false
+  if (user.accountStatus === 'pending' || user.accountStatus === 'rejected') return false
+  if (user.approved === false) return false
+  if (user.role === 'admin') return true
+  if (user.subscription && user.subscription.access === false) return false
+  return true
 }
 // premiumMember: premium badges/gating are removed.
 export function premiumMember(_user: User | null): boolean {

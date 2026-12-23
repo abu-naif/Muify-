@@ -25,11 +25,21 @@ def effective_status(row, at=None):
     return row.status
 
 def has_access(db, user):
-    """Implement `has access` for membership rules and transitions. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
-    return user is not None
+    """Return True when the signed-in account is approved and active."""
+    from .admin_auth import allowed_account
+    return user is not None and allowed_account(user)
 
 def require_access(db, user):
-    """Implement `require access` for membership rules and transitions. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    """Block unapproved or inactive accounts from accessing protected music routes."""
+    from .admin_auth import allowed_account
+    if user is None:
+        raise HTTPException(401, 'Sign in to use Reso.')
+    if user.account_status == 'pending':
+        raise HTTPException(403, 'Account pending administrator approval.')
+    if user.account_status == 'rejected':
+        raise HTTPException(403, 'Your registration request was not approved by the administrator.')
+    if not allowed_account(user):
+        raise HTTPException(403, 'Account is not active.')
     return None
 
 def ensure(db, user_id):
@@ -87,14 +97,15 @@ def request_policy(db,row):
 
 def public_payload(db,user):
     """Implement `public payload` for membership rules and transitions. Keep its validation, database work, and returned value aligned with the surrounding Muify workflow."""
+    from .admin_auth import allowed_account
     row=db.get(Subscription,user.id)
-    status=effective_status(row)
-    allowed,reason,retry_at=request_policy(db,row) if row else (value(db,'subscription_requests_enabled'),'','')
-    if user.role!='user': allowed=False; reason='Administrators have access independently of membership.'
-    return {'status':'active','activation_method':row.activation_method if row else 'open',
-        'requested_at':row.requested_at if row else None,'starts_at':row.starts_at if row else user.created_at,
+    approved = allowed_account(user)
+    sub_status = 'active' if approved else ('pending' if user.account_status == 'pending' else 'rejected')
+    return {'status':sub_status,'activation_method':row.activation_method if row else 'open',
+        'requested_at':user.created_at if not approved else (row.requested_at if row else None),
+        'starts_at':(row.starts_at if row else user.created_at) if approved else None,
         'expires_at':None,'rejection_reason':'',
-        'premium':True,'access':True,'admin_access':user.role in ('admin','superadmin'),
+        'premium':approved,'access':approved,'admin_access':user.role in ('admin','superadmin') and approved,
         'can_request':False,'request_message':'','retry_at':None,
         'server_time':now()}
 

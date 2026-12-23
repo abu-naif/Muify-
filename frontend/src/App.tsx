@@ -5,6 +5,7 @@ import { UpdateBar } from './components/UpdateBar'
 import { Mark } from './components/music'
 import { Auth, Welcome } from './pages/Auth'
 import { Home } from './pages/Home'
+import { PendingApprovalPage } from './pages/PendingApproval'
 import { AccountPage } from './components/Premium'
 import { musicAccess } from './premium'
 
@@ -80,26 +81,29 @@ function Routed() {
         <Route path="/login" element={<Auth mode="login" />} />
         <Route path="/signup" element={<Auth mode="signup" />} />
         <Route element={<RequireAuth />}>
+          <Route path="pending" element={<PendingApprovalPage />} />
           <Route path="admin/:section?" element={<Suspense fallback={<div className="p-8 text-mist">Opening administration…</div>}><AdminPage /></Suspense>} />
           <Route path="subscription" element={<Navigate to="/" replace />} />
-          <Route element={<Shell />}>
-            <Route path="account" element={<AccountPage />} />
-            <Route index element={<Home />} />
-            <Route path="explore" element={<Explore />} />
-            <Route path="search" element={<SearchPage />} />
-            <Route path="library" element={<LibraryPage />} />
-            <Route path="downloads" element={<DownloadsPage />} />
-            <Route path="jam" element={<JamPage />} />
-            <Route path="jam/:code" element={<JamPage />} />
-            <Route path="favourites" element={<FavouritesPage />} />
-            <Route path="queue" element={<QueuePage />} />
-            <Route path="stats" element={<StatsPage />} />
-            <Route path="settings" element={<SettingsPage />} />
-            <Route path="profile" element={<ProfilePage />} />
-            <Route path="playlist/:id" element={<PlaylistPage />} />
-            <Route path="album/:name" element={<AlbumPage />} />
-            <Route path="artist/:name" element={<ArtistPage />} />
-            <Route path="now" element={<NowPlaying />} />
+          <Route element={<RequireApproval />}>
+            <Route element={<Shell />}>
+              <Route path="account" element={<AccountPage />} />
+              <Route index element={<Home />} />
+              <Route path="explore" element={<Explore />} />
+              <Route path="search" element={<SearchPage />} />
+              <Route path="library" element={<LibraryPage />} />
+              <Route path="downloads" element={<DownloadsPage />} />
+              <Route path="jam" element={<JamPage />} />
+              <Route path="jam/:code" element={<JamPage />} />
+              <Route path="favourites" element={<FavouritesPage />} />
+              <Route path="queue" element={<QueuePage />} />
+              <Route path="stats" element={<StatsPage />} />
+              <Route path="settings" element={<SettingsPage />} />
+              <Route path="profile" element={<ProfilePage />} />
+              <Route path="playlist/:id" element={<PlaylistPage />} />
+              <Route path="album/:name" element={<AlbumPage />} />
+              <Route path="artist/:name" element={<ArtistPage />} />
+              <Route path="now" element={<NowPlaying />} />
+            </Route>
           </Route>
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
@@ -118,6 +122,12 @@ function RequireAuth() {
   // user: frontend state, API, or UI behavior for this part of Muify.
   const user = useSession((state) => state.user)
   if (!user) return <Navigate to="/welcome" replace />
+  return <Outlet />
+}
+
+function RequireApproval() {
+  const user = useSession((state) => state.user)
+  if (!musicAccess(user)) return <Navigate to="/pending" replace />
   return <Outlet />
 }
 

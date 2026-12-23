@@ -45,6 +45,7 @@ group('Limits & Quotas', {
  'download_rate': (0, 'Maximum download speed per job in GB/s (up to 200 GB/s). Set 0 for unlimited.', 0, MAX_STORAGE_BYTES),
  'max_users': (50, 'Maximum registered user accounts. Set 0 for unlimited.'),
  'registration_enabled': (True, 'Allow new users to create accounts.'),
+ 'require_admin_approval': (True, 'Require administrator approval before new users can access Reso.'),
  'invitation_only': (False, 'Require a valid single-use invitation code to register.'),
  'user_imports': (True, 'Allow regular users to import new songs.'),
  'max_playlists': (50, 'Maximum playlists each user can create. Set 0 for unlimited.'),
